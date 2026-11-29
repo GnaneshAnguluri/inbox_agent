@@ -174,7 +174,7 @@ class Database:
     def has_processed_email(self, email_id: str) -> bool:
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT 1 FROM processed_emails WHERE email_id = ? AND status = 'ok'",
+                "SELECT 1 FROM processed_emails WHERE email_id = ? AND status IN ('ok', 'gave_up')",
                 (email_id,),
             ).fetchone()
         return row is not None
@@ -297,6 +297,38 @@ class Database:
             task_id = int(cur.lastrowid)
             row = conn.execute("SELECT * FROM follow_up_tasks WHERE id = ?", (task_id,)).fetchone()
         return dict(row)
+
+    def list_follow_up_tasks(self, status: Optional[str] = None, limit: int = 100) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM follow_up_tasks WHERE status = ? ORDER BY id DESC LIMIT ?",
+                    (status, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM follow_up_tasks ORDER BY id DESC LIMIT ?", (limit,)
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def count_executed_since(self, action_type: str, since_iso: str) -> int:
+        """Count executions of one action type since a UTC ISO timestamp (sliding-window budget)."""
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS n FROM action_approvals
+                WHERE action_type = ? AND approval_status = 'executed' AND executed_at >= ?
+                """,
+                (action_type, since_iso),
+            ).fetchone()
+        return int(row["n"]) if row else 0
+
+    def count_processed(self) -> dict[str, int]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT status, COUNT(*) AS n FROM processed_emails GROUP BY status"
+            ).fetchall()
+        return {r["status"]: int(r["n"]) for r in rows}
 
     # --- Action Approvals ---
     def create_action_approval(

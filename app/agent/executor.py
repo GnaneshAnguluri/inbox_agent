@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.agent.planner import ExecutionPlan
@@ -34,7 +34,6 @@ class ActionExecutor:
         self.db = db
         self.approvals = ApprovalManager(db)
         self.tools = tools or ToolRegistry(allow_writes=True)
-        self._sends_count = 0
 
     def enqueue_plan(
         self,
@@ -73,10 +72,10 @@ class ActionExecutor:
                 allowed_recipients=allowed_recipients,
             )
             tracer.emit(
-                "policy_decision",
+                "action_queued",
                 action=action.tool_name,
-                decision="require_approval",
-                rule=f"risk={record['risk_level']}",
+                action_id=record["action_id"],
+                risk=record["risk_level"],
                 reason=action.description,
             )
             enqueued.append(record)
@@ -164,13 +163,33 @@ class ActionExecutor:
             tracer.emit("policy_decision", action=action_type, decision="deny", reason=str(exc))
             raise
 
-        if action_type == "send_email":
-            self._sends_count += 1
-            if self._sends_count > MAX_SENDS_PER_HOUR:
+        if action_type == "send_email" and not dry_run:
+            # Sliding one-hour window, read from the database so it survives restarts.
+            since = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+            sent_last_hour = self.db.count_executed_since("send_email", since)
+            if sent_last_hour >= MAX_SENDS_PER_HOUR:
+                tracer.emit(
+                    "policy_decision",
+                    action=action_type,
+                    action_id=action_id,
+                    decision="deny",
+                    rule="MAX_SENDS_PER_HOUR",
+                    reason=f"{sent_last_hour} sends in the last hour",
+                )
                 KillSwitchManager(self.db).engage(
-                    reason="budget exceeded (MAX_SENDS_PER_HOUR)", actor="budget_breaker"
+                    reason=f"budget exceeded: {sent_last_hour} sends in the last hour "
+                    f"(limit {MAX_SENDS_PER_HOUR})",
+                    actor="budget_breaker",
                 )
                 raise PolicyViolationError("Budget breaker engaged: MAX_SENDS_PER_HOUR exceeded.")
+
+        tracer.emit(
+            "policy_decision",
+            action=action_type,
+            action_id=action_id,
+            decision="allow",
+            rule="validate_action_policy",
+        )
 
         if dry_run:
             sim_result = {"status": "dry_run", "action_type": action_type, "parameters": parameters}
@@ -201,7 +220,7 @@ class ActionExecutor:
             raise ExecutionError(f"Execution failed for '{action_id}': {exc}") from exc
 
         verified = self._verify(action_type, parameters, result)
-        tracer.emit("verify", action=action_type, passed=verified)
+        tracer.emit("verify", action=action_type, action_id=action_id, passed=verified)
         if not verified:
             self.db.log_audit(
                 event_type="verification_failed",

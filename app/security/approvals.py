@@ -70,6 +70,17 @@ class ApprovalManager:
             raise PolicyViolationError(
                 f"Cannot approve action '{action_id}' with status '{record['approval_status']}'."
             )
+        if actor == "user":
+            from app.utils.tracer import get_tracer
+
+            get_tracer().emit(
+                "policy_decision",
+                action=record["action_type"],
+                action_id=action_id,
+                decision="human_approved",
+                rule="manual",
+                reason=reason,
+            )
         self.db.log_audit(
             event_type="action_approved" if actor == "user" else "auto_approved_by_policy",
             actor=actor,

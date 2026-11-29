@@ -1,49 +1,27 @@
 import argparse
 import time
-from googleapiclient.discovery import build
 
 from app import gmail as live_gmail
 from app.agent.executor import ActionExecutor, ExecutionError
-from app.agent.llm import LLMError, get_llm_provider
+from app.agent.llm import LLMError
 from app.agent.orchestrator import AgentOrchestrator
+from app.agent.runner import run_cycle
 from app.agent.tools import ToolRegistry
-from app.auth import AuthenticationError, get_credentials
+from app.auth import AuthenticationError
 from app.config import get_settings
 from app.integrations import sandbox as sandbox_backend
 from app.memory.database import Database
+from app.runtime import Runtime, build_runtime
 from app.security import kill_switch
 from app.security.kill_switch import KillSwitchError, KillSwitchManager, install_signal_handlers
-from app.security.policy import AUTO_EXECUTE, PolicyViolationError
-from app.security.recipients import thread_recipients
+from app.security.policy import PolicyViolationError
 from app.utils.tracer import get_tracer
 
 
 def _init_runtime():
-    settings = get_settings()
-    llm = get_llm_provider()
-    db = Database(settings.database_path)
-    if settings.agent_mode == "sandbox":
-        gmail_svc = None
-        cal_svc = None
-        mail_mod = sandbox_backend
-        read_tools = ToolRegistry(allow_writes=False, use_sandbox=True)
-        write_tools = ToolRegistry(allow_writes=True, use_sandbox=True)
-    else:
-        creds = get_credentials()
-        gmail_svc = build("gmail", "v1", credentials=creds, cache_discovery=False)
-        cal_svc = build("calendar", "v3", credentials=creds, cache_discovery=False)
-        mail_mod = live_gmail
-        read_tools = ToolRegistry(gmail_service=gmail_svc, calendar_svc=cal_svc, allow_writes=False)
-        write_tools = ToolRegistry(gmail_service=gmail_svc, calendar_svc=cal_svc, allow_writes=True)
-
-    orchestrator = AgentOrchestrator(
-        llm=llm,
-        tools=read_tools,
-        timezone_name=settings.timezone,
-        db=db,
-    )
-    executor = ActionExecutor(db=db, tools=write_tools)
-    return settings, mail_mod, gmail_svc, db, orchestrator, executor
+    """Backward-compatible tuple for older callers; new code uses build_runtime()."""
+    rt = build_runtime()
+    return rt.settings, rt.mail, rt.gmail_svc, rt.db, rt.orchestrator(), rt.executor
 
 
 def run_watch_cycle(
@@ -55,113 +33,83 @@ def run_watch_cycle(
     mail_mod=None,
     me_address: str = "",
 ) -> int:
-    """Fetch recent emails, process unseen ones, and enqueue (or auto-execute) actions."""
+    """Compatibility wrapper around app.agent.runner.run_cycle. Returns the number of new emails."""
     mail_mod = mail_mod or (sandbox_backend if executor.tools.use_sandbox else live_gmail)
-    emails = mail_mod.get_emails(max_results=limit, service=gmail_svc)
-    new_count = 0
-    for email in emails:
-        kill_switch.check("watch_cycle")
-        email_id = str(email.get("id") or "unknown")
-        if orchestrator.db is not None and orchestrator.db.has_processed_email(email_id):
-            continue
-
-        new_count += 1
-        try:
-            res = orchestrator.process_email(email)
-            print(
-                f"\n[NEW EMAIL] {res.extracted.subject} (From: {res.extracted.sender})\n"
-                f"  Category: {res.classification.category} | Action: {res.classification.action_category} | "
-                f"Priority: {res.classification.priority}\n"
-                f"  Summary: {res.classification.summary}"
-            )
-            if res.plan.warnings:
-                print(f"  Warnings: {res.plan.warnings}")
-            if res.plan.actions:
-                allowed = thread_recipients(email, me=me_address)
-                cal_allowed = thread_recipients(email, me="")
-                enqueued = executor.enqueue_plan(
-                    source_email_id=res.email_id,
-                    plan=res.plan,
-                    allowed_recipients=cal_allowed or None,
-                )
-                for rec in enqueued:
-                    rule = AUTO_EXECUTE.get(rec["action_type"], "never")
-                    can_auto = auto_execute and (
-                        rule == "always" or (rule == "thread_participants_only" and bool(allowed))
-                    )
-                    if can_auto:
-                        executor.approvals.approve(
-                            rec["action_id"],
-                            reason=f"AUTO_EXECUTE rule: {rule}",
-                            actor="policy_engine",
-                        )
-                        outcome = executor.execute_action(
-                            rec["action_id"], allowed_recipients=cal_allowed or None
-                        )
-                        print(
-                            f"  [AUTO-EXECUTED] action_id={rec['action_id']} | "
-                            f"type={rec['action_type']} | status={outcome['status']} | verified={outcome.get('verified')}"
-                        )
-                    else:
-                        print(
-                            f"  [QUEUED FOR APPROVAL] action_id={rec['action_id']} | "
-                            f"type={rec['action_type']} | risk={rec['risk_level']}"
-                        )
-        except (LLMError, ExecutionError, KillSwitchError, PolicyViolationError, ValueError) as exc:
-            print(f"\n[EMAIL/POLICY BLOCKED OR ERROR] id={email_id}: {exc}")
-    return new_count
+    rt = Runtime(
+        settings=get_settings(),
+        mail=mail_mod,
+        gmail_svc=gmail_svc,
+        cal_svc=None,
+        db=orchestrator.db or executor.db,
+        read_tools=orchestrator.tools,
+        write_tools=executor.tools,
+        executor=executor,
+        me_address=me_address,
+        llm=orchestrator.llm,
+        _orchestrator=orchestrator,
+    )
+    return run_cycle(rt, auto_execute=auto_execute, limit=limit).new
 
 
 def run_watch(
     interval: int = 30, limit: int = 10, auto_execute: bool = False, once: bool = False
 ) -> None:
-    """Poll inbox for new emails and process/execute actions."""
+    """Poll the inbox, process new emails and execute policy-allowed actions."""
     install_signal_handlers()
-    settings, mail_mod, gmail_svc, db, orchestrator, executor = _init_runtime()
-    profile = mail_mod.get_profile(service=gmail_svc)
-    me_addr = profile.get("emailAddress", "")
+    rt = build_runtime()
     tracer = get_tracer()
     tracer.emit(
         "run_start",
-        mode=settings.agent_mode,
-        model=settings.llm_model,
+        mode=rt.settings.agent_mode,
+        model=rt.settings.llm_model,
         auto=auto_execute,
         interval=interval,
+        me=rt.me_address,
     )
     mode = "AUTONOMOUS" if auto_execute else "APPROVAL-GATED"
     print(
-        f"=== {settings.app_name} Watcher [{settings.agent_mode.upper()} | {mode}] ===\n"
-        f"Account: {me_addr or 'unknown'} | Poll interval: {interval}s | Trace: {tracer.path}\n"
-        "Press Ctrl+C or run --kill to stop."
+        f"=== {rt.settings.app_name} Watcher [{rt.settings.agent_mode.upper()} | {mode}] ===\n"
+        f"Account: {rt.me_address or 'unknown'} | Poll interval: {interval}s | Trace: {tracer.path}\n"
+        "Stop it any time: Ctrl+C, `python -m app.main --kill`, or the dashboard button."
     )
-    processed_total = 0
+    stop_reason = "completed"
     try:
-        while not kill_switch.is_stop_engaged():
+        while True:
+            if kill_switch.is_stop_engaged():
+                stop_reason = "kill switch"
+                break
             try:
-                processed_total += run_watch_cycle(
-                    gmail_svc,
-                    orchestrator,
-                    executor,
-                    limit=limit,
-                    auto_execute=auto_execute,
-                    mail_mod=mail_mod,
-                    me_address=me_addr,
-                )
+                report = run_cycle(rt, auto_execute=auto_execute, limit=limit)
+                if report.new:
+                    print(f"[CYCLE] {report.as_dict()}")
+                else:
+                    print(".", end="", flush=True)
             except KillSwitchError as exc:
+                stop_reason = "kill switch"
                 print(f"\n[KILL SWITCH] {exc}")
                 break
             except Exception as exc:
+                tracer.emit("cycle_error", error=f"{type(exc).__name__}: {exc}")
                 print(f"\n[WATCH RETRY] Transient poll error ({type(exc).__name__}): {exc}")
             if once:
                 break
             time.sleep(interval)
     finally:
-        tracer.emit("run_end", processed=processed_total)
+        if stop_reason == "kill switch" and not rt.db.is_kill_switch_active("global"):
+            # Ctrl+C / SIGTERM only wrote the STOP file: also cancel queued actions and audit it.
+            reason = (
+                kill_switch.STOP_FILE.read_text(encoding="utf-8")
+                if kill_switch.STOP_FILE.exists()
+                else "signal"
+            )
+            KillSwitchManager(rt.db).engage(reason=reason or "signal", actor="operator")
+        tracer.emit("run_end", stopped_by=stop_reason, **tracer.summary())
 
 
 def run_batch_demo(limit: int = 10, reprocess: bool = False) -> None:
     """Fetch up to `limit` emails, process read-only, store traces, and print a report."""
-    settings, mail_mod, gmail_svc, _, orchestrator, _ = _init_runtime()
+    rt = build_runtime()
+    settings, mail_mod, gmail_svc, orchestrator = rt.settings, rt.mail, rt.gmail_svc, rt.orchestrator()
     print(f"=== {settings.app_name} Read-Only Batch Workflow ({settings.agent_mode}, limit={limit}) ===")
     profile = mail_mod.get_profile(service=gmail_svc)
     print(f"Connected Account: {profile.get('emailAddress', 'unknown')}")
@@ -177,7 +125,8 @@ def run_batch_demo(limit: int = 10, reprocess: bool = False) -> None:
 
 def run_demo(email_index: int | None = None) -> None:
     """Analyze a single email from the configured inbox."""
-    settings, mail_mod, gmail_svc, _, orchestrator, _ = _init_runtime()
+    rt = build_runtime()
+    settings, mail_mod, gmail_svc, orchestrator = rt.settings, rt.mail, rt.gmail_svc, rt.orchestrator()
     print(f"=== {settings.app_name} Single Email Demo ({settings.agent_mode}) ===")
     emails = mail_mod.get_emails(max_results=5, service=gmail_svc)
     if not emails:
@@ -203,7 +152,7 @@ def _handle_approvals_cli(args) -> None:
                 f"reason={rec['reason']} | params={rec['parameters']}"
             )
     elif args.approve:
-        _, _, _, _, _, executor = _init_runtime()
+        executor = build_runtime().executor
         rec = executor.approvals.approve(args.approve, reason="Approved via CLI", actor="user")
         if not rec:
             print(f"Action '{args.approve}' not found.")
