@@ -173,17 +173,22 @@ def build_execution_plan(
             )
 
             if avail["is_available"]:
+                event_title = (
+                    extracted.subject
+                    if extracted.subject and extracted.subject.strip() != "(No Subject)"
+                    else (extracted.suggested_event_title or classification.summary[:60])
+                )
                 actions.append(
                     PlannedAction(
                         tool_name="create_event",
                         arguments={
-                            "summary": extracted.subject,
+                            "summary": event_title,
                             "start_time": start_dt.isoformat(),
                             "end_time": end_dt.isoformat(),
                             "attendees": extracted.participants or [extracted.sender],
                             "timezone_name": timezone_name,
                         },
-                        description=f"Schedule '{extracted.subject}' at {start_dt.isoformat()}.",
+                        description=f"Schedule '{event_title}' at {start_dt.isoformat()}.",
                         status="proposed_requires_approval",
                     )
                 )

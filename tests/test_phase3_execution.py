@@ -292,3 +292,29 @@ def test_watch_cycle_auto_execute_runs_without_human_in_loop(tmp_path):
     assert run_watch_cycle(gmail_svc, orch, executor, limit=5, auto_execute=True) == 1
     assert executor.approvals.list_pending() == []
     assert len(db.list_action_approvals(status="executed")) == 1
+
+
+def test_no_subject_meeting_uses_suggested_event_title():
+    cal_svc = MagicMock()
+    cal_svc.events.return_value.list.return_value.execute.return_value = {"items": []}
+    tools = ToolRegistry(gmail_service=MagicMock(), calendar_svc=cal_svc, allow_writes=False)
+    cls = EmailClassification(
+        category="meeting_request",
+        action_category="calendar_action",
+        priority="medium",
+        summary="Meeting to discuss minor project this Saturday at 4 PM.",
+        action_required=True,
+        suggested_action="Schedule minor project discussion.",
+        confidence=0.95,
+    )
+    ext = ExtractedEmailInfo(
+        sender="alice@example.com",
+        subject="(No Subject)",
+        suggested_event_title="Minor Project Discussion",
+        meeting_start="2026-12-05T16:00:00+05:30",
+        meeting_end="2026-12-05T17:00:00+05:30",
+        participants=["alice@example.com"],
+    )
+    plan = build_execution_plan(cls, ext, tools, "Asia/Kolkata")
+    assert plan.actions[0].tool_name == "create_event"
+    assert plan.actions[0].arguments["summary"] == "Minor Project Discussion"
