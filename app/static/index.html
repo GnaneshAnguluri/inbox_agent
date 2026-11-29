@@ -279,7 +279,7 @@ function lane(id) {
     state.lanes.set(id, { id, subject: id, sender: "", ts: "", events: [], steps: [
       { key: "received", label: "Received", s: "done" }, { key: "checked", label: "Checked", s: "pending" },
       { key: "read", label: "Read", s: "pending" }, { key: "planned", label: "Planned", s: "pending" } ],
-      byAction: new Map(), outcome: [], tone: "", flagged: false, live: true });
+      byAction: new Map(), outcome: [], flagged: false, live: true });
     state.order.unshift(id);
   }
   return state.lanes.get(id);
@@ -351,7 +351,6 @@ function renderLanes() {
   for (const id of state.order) {
     const L = state.lanes.get(id);
     const isOpen = state.open.has(id);
-    const tone = L.outcome.some(o => o[0] === "bad") ? "bad" : L.outcome.some(o => o[0] === "warn") ? "warn" : "";
     const lastActive = [...L.steps].reverse().find(s => s.s === "active");
     const li = h("li", { class: `lane${L.live && lastActive ? " is-live" : ""}${L.flagged ? " is-flagged" : ""}` },
       h("button", { class: "lane-head", type: "button", "aria-expanded": String(isOpen),
