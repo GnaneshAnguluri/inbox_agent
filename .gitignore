@@ -21,3 +21,11 @@ __pycache__/
 venv/
 env/
 .pytest_cache/
+
+# Sandbox runtime state (recreated by `python -m app.main --reset-sandbox`)
+sandbox/inbox/
+sandbox/outbox/
+sandbox/drafts/
+sandbox/archive/
+sandbox/calendar.json
+STOP

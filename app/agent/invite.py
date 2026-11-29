@@ -1,8 +1,8 @@
 """Calendar invite (.ics, RFC 5545) and human-readable times for outbound mail.
 
 The confirmation email used to say "A calendar invite is on its way" while nothing sent
-one. Now the confirmation carries a real METHOD:REQUEST invite that Gmail, Outlook and
-Apple Calendar all open with Accept / Decline buttons.
+one. Now the confirmation carries a real METHOD:REQUEST invite (invite.ics) that the
+recipient's mail client can add to their calendar.
 """
 from datetime import datetime, timezone
 import hashlib

@@ -103,6 +103,7 @@ def run_watch(
                 else "signal"
             )
             KillSwitchManager(rt.db).engage(reason=reason or "signal", actor="operator")
+        tracer.email_id = None
         tracer.emit("run_end", stopped_by=stop_reason, **tracer.summary())
 
 
