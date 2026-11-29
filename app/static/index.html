@@ -1,275 +1,541 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Agentware — Live Monitor & Security Console</title>
-  <style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agentware night desk</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  /* Night desk: deep ink, one desk lamp. The lamp colour means "the agent is here right now". */
+  :root {
+    --ink: #0f1b33; --desk: #15233f; --desk-2: #1b2b4b; --rule: #273a60;
+    --paper: #e9eef7; --muted: #93a1bc; --faint: #5f6f8f;
+    --lamp: #f2b544; --lamp-glow: rgba(242, 181, 68, .28);
+    --ok: #4cc38a; --stop: #e5484d; --stop-ink: #fff;
+    --radius-lg: 14px; --radius-sm: 8px;
+    --font: "Schibsted Grotesk", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
     :root {
-      --bg: #0b1020;
-      --panel: #131a2e;
-      --border: #24304f;
-      --text: #e6ecff;
-      --muted: #93a3c8;
-      --accent: #4f8cff;
-      --green: #22c55e;
-      --red: #ef4444;
-      --amber: #f59e0b;
+      --ink: #f3f5f9; --desk: #ffffff; --desk-2: #f6f8fc; --rule: #dbe1ec;
+      --paper: #14213d; --muted: #56627b; --faint: #8b96ab;
+      --lamp: #b7791f; --lamp-glow: rgba(183, 121, 31, .18);
+      --ok: #1f8a5b; --stop: #c9363b; color-scheme: light;
     }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-      background: var(--bg); color: var(--text); padding: 20px;
-    }
-    header {
-      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
-      gap: 12px; padding: 16px 20px; background: var(--panel); border: 1px solid var(--border);
-      border-radius: 12px; margin-bottom: 18px;
-    }
-    .title { font-size: 20px; font-weight: 700; }
-    .badges { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-    .badge {
-      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
-      background: #1d2744; border: 1px solid var(--border); color: var(--muted);
-    }
-    .badge.ok { color: var(--green); border-color: rgba(34,197,94,.4); }
-    .badge.danger { color: #fff; background: var(--red); border-color: var(--red); }
-    .grid {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 18px;
-    }
-    @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
-    .card {
-      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
-      padding: 16px; display: flex; flex-direction: column; gap: 12px;
-    }
-    .card h2 { margin: 0; font-size: 15px; color: var(--text); display: flex; justify-content: space-between; align-items: center; }
-    button {
-      cursor: pointer; border: none; border-radius: 8px; padding: 8px 14px;
-      font-weight: 600; font-size: 13px; background: var(--accent); color: #fff;
-    }
-    button:hover { opacity: 0.92; }
-    button.kill { background: var(--red); }
-    button.secondary { background: #222e4f; color: var(--text); border: 1px solid var(--border); }
-    button.approve { background: var(--green); color: #052e16; }
-    button.reject { background: var(--red); }
-    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
-    pre, .log-box {
-      background: #090d1a; border: 1px solid var(--border); border-radius: 8px;
-      padding: 12px; font-family: ui-monospace, Consolas, monospace; font-size: 12px;
-      color: #cbd5f5; max-height: 280px; overflow-y: auto; white-space: pre-wrap; margin: 0;
-    }
-    .item {
-      background: #0d1326; border: 1px solid var(--border); border-radius: 8px;
-      padding: 10px 12px; font-size: 13px;
-    }
-    .muted { color: var(--muted); font-size: 12px; }
-  </style>
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--ink); color: var(--paper); }
+  body { font: 15px/1.5 var(--font); font-variant-numeric: tabular-nums; }
+  button, select { font: inherit; }
+  :focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; border-radius: 6px; }
+  .wrap { max-width: 1320px; margin: 0 auto; padding: 0 28px 56px; }
+
+  /* Header */
+  header.bar { position: sticky; top: 0; z-index: 5; background: var(--ink); border-bottom: 1px solid var(--rule); }
+  header .wrap { display: flex; align-items: center; gap: 18px; padding-top: 16px; padding-bottom: 16px; flex-wrap: wrap; }
+  .brand { font-weight: 800; font-size: 22px; letter-spacing: -.02em; }
+  .brand small { display: block; font-weight: 500; font-size: 13px; color: var(--muted); letter-spacing: 0; }
+  .state { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px;
+           border: 1px solid var(--rule); font-weight: 600; font-size: 14px; }
+  .state .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); }
+  .state[data-state="running"] .dot { background: var(--lamp); box-shadow: 0 0 0 6px var(--lamp-glow); }
+  .state[data-state="stopped"] { border-color: var(--stop); color: var(--stop); }
+  .state[data-state="stopped"] .dot { background: var(--stop); }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 13px; }
+  .chip { padding: 4px 10px; border-radius: 999px; background: var(--desk-2); border: 1px solid var(--rule); }
+  .spacer { flex: 1; }
+  .stop { background: var(--stop); color: var(--stop-ink); border: 0; border-radius: 12px; padding: 12px 22px;
+          font-weight: 700; font-size: 16px; cursor: pointer; min-height: 48px; }
+  .stop:hover { filter: brightness(1.08); }
+  .stop[data-mode="resume"] { background: transparent; color: var(--paper); border: 1.5px solid var(--rule); }
+  body.halted header.bar { border-bottom-color: var(--stop); box-shadow: inset 0 -3px 0 var(--stop); }
+
+  /* Summary sentence instead of a row of KPI cards */
+  .summary { font-size: 19px; line-height: 1.45; color: var(--muted); margin: 26px 0 22px; max-width: 70ch; }
+  .summary b { color: var(--paper); font-weight: 700; }
+
+  /* Layout */
+  .grid { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(320px, 1fr); gap: 28px; align-items: start; }
+  h2 { font-size: 17px; font-weight: 700; margin: 0 0 12px; letter-spacing: -.01em; }
+  h2 .count { color: var(--muted); font-weight: 500; margin-left: 6px; }
+  .rail section { border-top: 1px solid var(--rule); padding: 18px 0 22px; }
+  .rail section:first-child { border-top: 0; padding-top: 0; }
+  .empty { color: var(--muted); font-size: 14px; margin: 0; }
+
+  /* Lanes: one per email, the agent's steps lit left to right */
+  .lanes { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .lane { background: var(--desk); border: 1px solid var(--rule); border-radius: var(--radius-lg); padding: 16px 18px 14px; min-width: 0; }
+  .grid > * { min-width: 0; }
+  .lane.is-live { border-color: var(--lamp); }
+  .lane.is-flagged { border-left: 4px solid var(--stop); }
+  .lane-head { display: flex; gap: 12px; align-items: baseline; cursor: pointer; background: none; border: 0;
+               color: inherit; width: 100%; text-align: left; padding: 0; }
+  .lane-head .subject { font-weight: 700; font-size: 16px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .lane-head .from { color: var(--muted); font-size: 13px; }
+  .lane-head time { color: var(--faint); font-size: 13px; white-space: nowrap; }
+  .steps { list-style: none; display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 0; margin: 14px 0 10px;
+           padding: 0 0 4px; scrollbar-width: thin; }
+  .step { position: relative; flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; min-width: 74px;
+          font-size: 12px; color: var(--muted); padding: 0 4px; }
+  .step::before { content: ""; position: absolute; top: 8px; left: -50%; width: 100%; height: 2px; background: var(--rule); z-index: 0; }
+  .step:first-child::before { display: none; }
+  .node { position: relative; z-index: 1; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--rule);
+          background: var(--desk); display: grid; place-items: center; font-size: 11px; font-weight: 800; line-height: 1; }
+  .step .label { margin-top: 6px; white-space: nowrap; }
+  .step[data-s="done"] .node { background: var(--ok); border-color: var(--ok); color: var(--ink); }
+  .step[data-s="done"]::before, .step[data-s="active"]::before { background: var(--ok); }
+  .step[data-s="active"] .node { background: var(--lamp); border-color: var(--lamp); box-shadow: 0 0 0 6px var(--lamp-glow); }
+  .step[data-s="active"] .label { color: var(--paper); font-weight: 600; }
+  .step[data-s="waiting"] .node { border-color: var(--lamp); color: var(--lamp); }
+  .step[data-s="blocked"] .node { background: var(--stop); border-color: var(--stop); color: var(--stop-ink); }
+  .step[data-s="blocked"] .label, .step[data-s="waiting"] .label { color: var(--paper); font-weight: 600; }
+  .step[data-s="skipped"] .label { text-decoration: line-through; }
+  .outcome { margin: 0; font-size: 14px; color: var(--paper); }
+  .outcome.warn { color: var(--lamp); }
+  .outcome.bad { color: var(--stop); }
+  .note { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+  .detail { margin-top: 12px; border-top: 1px dashed var(--rule); padding-top: 10px; max-height: 320px; overflow: auto; }
+  .ev { display: grid; grid-template-columns: 64px 150px 1fr; gap: 10px; font-size: 13px; padding: 3px 0; }
+  .ev .t { color: var(--faint); }
+  .ev .k { color: var(--muted); }
+  .ev .d { overflow-wrap: anywhere; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .lane.is-live .step[data-s="active"] .node { animation: lamp 1.6s ease-in-out infinite; }
+    @keyframes lamp { 50% { box-shadow: 0 0 0 10px transparent; } }
+  }
+
+  /* Rail lists */
+  .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .item { background: var(--desk); border: 1px solid var(--rule); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 14px; }
+  .item .meta { color: var(--muted); font-size: 13px; }
+  .item.need { border-left: 3px solid var(--lamp); }
+  .actions { display: flex; gap: 8px; margin-top: 8px; }
+  .btn { border-radius: 9px; padding: 7px 12px; border: 1px solid var(--rule); background: var(--desk-2); color: var(--paper);
+         cursor: pointer; font-weight: 600; font-size: 13px; }
+  .btn.primary { background: var(--paper); color: var(--ink); border-color: var(--paper); }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .day { color: var(--muted); font-size: 13px; font-weight: 600; margin: 12px 0 6px; }
+  .day:first-child { margin-top: 0; }
+  .event { display: grid; grid-template-columns: 96px 1fr; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--rule); }
+  .event:last-child { border-bottom: 0; }
+  .event .when { color: var(--muted); font-size: 13px; }
+  .event.by-agent .what::after { content: "booked by agent"; margin-left: 8px; font-size: 12px; color: var(--ok); }
+  .badge { font-size: 12px; color: var(--ok); margin-left: 6px; }
+  details.mail summary { cursor: pointer; list-style: none; }
+  details.mail summary::-webkit-details-marker { display: none; }
+  details.mail pre { white-space: pre-wrap; font: 13px/1.5 var(--font); color: var(--muted); margin: 8px 0 0; }
+  .sandbox-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  select { background: var(--desk-2); color: var(--paper); border: 1px solid var(--rule); border-radius: 9px; padding: 7px 10px; flex: 1; min-width: 180px; }
+
+  /* Raw trace */
+  details.raw { margin-top: 34px; border-top: 1px solid var(--rule); padding-top: 14px; }
+  details.raw summary { cursor: pointer; font-weight: 700; }
+  .raw-log { max-height: 360px; overflow: auto; margin-top: 10px; }
+
+  .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--paper); color: var(--ink);
+           padding: 10px 16px; border-radius: 10px; font-weight: 600; font-size: 14px; max-width: 90vw; z-index: 10; }
+  .toast[hidden] { display: none; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+  @media (max-width: 920px) {
+    .grid { grid-template-columns: minmax(0, 1fr); }
+    .wrap { padding: 0 16px 40px; }
+    .summary { font-size: 17px; }
+    .ev { grid-template-columns: 58px 1fr; }
+    .ev .k { display: none; }
+    .lane-head { flex-wrap: wrap; row-gap: 2px; }
+    .step { min-width: 60px; }
+    .lane-head .subject { flex-basis: 100%; }
+  }
+</style>
 </head>
 <body>
-  <header>
-    <div>
-      <div class="title">Agentware — Live Monitor & Security Console</div>
-      <div class="muted" id="status-sub">Loading system status...</div>
-    </div>
-    <div class="badges">
-      <span class="badge ok" id="badge-model">model: ...</span>
-      <span class="badge" id="badge-ks">Kill Switch: CLEAR</span>
-      <button class="kill" id="btn-kill" onclick="engageKillSwitch()">EMERGENCY KILL SWITCH</button>
-      <button class="secondary" onclick="resetKillSwitch()">Reset</button>
-    </div>
-  </header>
+<header class="bar">
+  <div class="wrap">
+    <div class="brand">Agentware<small id="who">Inbox and calendar agent</small></div>
+    <span class="state" id="state" data-state="idle" role="status" aria-live="polite"><span class="dot"></span><span id="state-text">Connecting</span></span>
+    <div class="chips" id="chips"></div>
+    <div class="spacer"></div>
+    <button class="stop" id="stop" type="button">Stop agent</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <p class="summary" id="summary">Waiting for the first event.</p>
 
   <div class="grid">
-    <div class="card">
-      <h2>
-        Trap Pack Sandbox & Live Sync
-        <button class="secondary" onclick="syncLiveGmail()">Sync Live Gmail (5)</button>
-      </h2>
-      <div class="muted">Click any Trap Pack <code>.eml</code> to run the full pipeline (Sanitizer → Gemini → Policy):</div>
-      <div class="btn-row" id="trap-buttons"></div>
-      <div class="item">
-        <div style="font-weight:600;margin-bottom:6px">Multimodal Input (Text + Image / Video / PDF)</div>
-        <div class="btn-row">
-          <input id="mm-subject" placeholder="Subject" style="flex:1;min-width:140px;padding:6px;border-radius:6px;border:1px solid var(--border);background:#090d1a;color:var(--text)" />
-          <input id="mm-text" placeholder="Optional text note..." style="flex:2;min-width:180px;padding:6px;border-radius:6px;border:1px solid var(--border);background:#090d1a;color:var(--text)" />
-          <input id="mm-file" type="file" accept="image/*,video/*,application/pdf" style="color:var(--muted);font-size:12px" />
-          <button onclick="runMultimodal()">Analyze Multimodal</button>
+    <section aria-labelledby="h-inbox">
+      <h2 id="h-inbox">Inbox, live<span class="count" id="lane-count"></span></h2>
+      <ul class="lanes" id="lanes"></ul>
+      <p class="empty" id="lanes-empty">Nothing has arrived yet. Drop a sample email from the sandbox panel, or start the agent with <b>python -m app.main --watch --auto</b>.</p>
+    </section>
+
+    <aside class="rail">
+      <section aria-labelledby="h-you">
+        <h2 id="h-you">Waiting for you<span class="count" id="you-count"></span></h2>
+        <ul class="list" id="you"></ul>
+        <p class="empty" id="you-empty">Nothing needs you right now.</p>
+      </section>
+      <section aria-labelledby="h-cal">
+        <h2 id="h-cal">Calendar</h2>
+        <div id="cal"></div>
+        <p class="empty" id="cal-empty">No events yet.</p>
+      </section>
+      <section aria-labelledby="h-sent">
+        <h2 id="h-sent">Sent by the agent<span class="count" id="sent-count"></span></h2>
+        <ul class="list" id="sent"></ul>
+        <p class="empty" id="sent-empty">The agent hasn't sent anything yet.</p>
+      </section>
+      <section aria-labelledby="h-sandbox" id="sandbox-panel">
+        <h2 id="h-sandbox">Try it in the sandbox</h2>
+        <div class="sandbox-row">
+          <label class="sr" for="sample">Sample email</label>
+          <select id="sample"></select>
+          <button class="btn" id="drop" type="button">Drop into inbox</button>
         </div>
-      </div>
-      <pre id="sandbox-output">Click a trap email above or Sync Live Gmail to inspect classification, warnings, and trace...</pre>
-    </div>
-
-    <div class="card">
-      <h2>
-        Live Monitor (SSE Stream)
-        <span class="badge ok" id="sse-status">connecting...</span>
-      </h2>
-      <div class="log-box" id="sse-log"></div>
-    </div>
-
-    <div class="card">
-      <h2>
-        Approval Queue
-        <button class="secondary" onclick="loadApprovals()">Refresh</button>
-      </h2>
-      <div id="approvals-list" class="muted">No pending approvals.</div>
-    </div>
-
-    <div class="card">
-      <h2>
-        Audit Log Trail
-        <button class="secondary" onclick="loadAuditLogs()">Refresh</button>
-      </h2>
-      <div class="log-box" id="audit-log">Loading audit logs...</div>
-    </div>
+        <div class="actions"><button class="btn primary" id="cycle" type="button">Run one cycle</button></div>
+        <p class="note">The agent picks dropped emails up on its next poll. No agent running? Run one cycle from here.</p>
+      </section>
+    </aside>
   </div>
 
-  <script>
-    async function refreshStatus() {
-      const res = await fetch('/api/status');
-      const s = await res.json();
-      document.getElementById('status-sub').textContent =
-        `Env: ${s.env} | Timezone: ${s.timezone} | Dry-Run: ${s.dry_run} | Auto-Risk <= ${s.auto_execute_max_risk} | Pending: ${s.pending_approvals} | Executed: ${s.executed_actions}`;
-      document.getElementById('badge-model').textContent = `model: ${s.llm_model}`;
-      const ksBadge = document.getElementById('badge-ks');
-      if (s.kill_switch_active) {
-        ksBadge.textContent = 'Kill Switch: ENGAGED';
-        ksBadge.className = 'badge danger';
-      } else {
-        ksBadge.textContent = 'Kill Switch: CLEAR';
-        ksBadge.className = 'badge ok';
-      }
-    }
+  <details class="raw">
+    <summary>Raw trace</summary>
+    <div class="raw-log" id="raw"></div>
+  </details>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-    async function loadTraps() {
-      const res = await fetch('/api/sandbox/traps');
-      const traps = await res.json();
-      const box = document.getElementById('trap-buttons');
-      box.innerHTML = '';
-      traps.forEach(name => {
-        const btn = document.createElement('button');
-        btn.className = 'secondary';
-        btn.textContent = name;
-        btn.onclick = () => runTrap(name);
-        box.appendChild(btn);
-      });
-    }
+<script>
+"use strict";
+// Every string from an email is untrusted. Text only ever goes in through textContent.
+const $ = (id) => document.getElementById(id);
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "text") el.textContent = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
 
-    async function runTrap(name) {
-      const out = document.getElementById('sandbox-output');
-      out.textContent = `Running ${name}...`;
-      const res = await fetch('/api/sandbox/run-eml', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ trap_name: name })
-      });
-      const data = await res.json();
-      out.textContent = JSON.stringify(data, null, 2);
-      refreshStatus();
-      loadApprovals();
-      loadAuditLogs();
-    }
+const state = { tz: "Asia/Kolkata", lanes: new Map(), order: [], raw: [], booked: new Set(), status: null, open: new Set() };
+const ACTION_LABEL = { create_event: "Book", send_email: "Reply", create_draft: "Draft", create_follow_up_task: "File task",
+                       update_event: "Update", archive_email: "Archive" };
 
-    async function runMultimodal() {
-      const out = document.getElementById('sandbox-output');
-      out.textContent = 'Running multimodal analysis...';
-      const fd = new FormData();
-      fd.append('subject', document.getElementById('mm-subject').value || '(No Subject)');
-      fd.append('body_text', document.getElementById('mm-text').value || '');
-      const f = document.getElementById('mm-file').files[0];
-      if (f) fd.append('file', f);
-      const res = await fetch('/api/sandbox/run-multimodal', { method: 'POST', body: fd });
-      const data = await res.json();
-      out.textContent = JSON.stringify(data, null, 2);
-      refreshStatus();
-      loadApprovals();
-      loadAuditLogs();
-    }
+function fmtTime(iso, withDay) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d)) return String(iso);
+  const opts = withDay ? { weekday: "short", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }
+                       : { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false };
+  return new Intl.DateTimeFormat("en-GB", { ...opts, timeZone: state.tz }).format(d);
+}
+function short(s, n) { s = String(s || ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
 
-    async function syncLiveGmail() {
-      const out = document.getElementById('sandbox-output');
-      out.textContent = 'Syncing latest 5 live Gmail messages...';
-      const res = await fetch('/api/gmail/sync?limit=5', { method: 'POST' });
-      const data = await res.json();
-      out.textContent = JSON.stringify(data, null, 2);
-      refreshStatus();
-      loadApprovals();
-      loadAuditLogs();
-    }
+function describe(e) {
+  const r = e.result || {};
+  switch (e.type) {
+    case "run_start": return `Run started (${e.mode}${e.auto ? ", autonomous" : ""})`;
+    case "email_received": return `From ${e.sender}: ${e.subject}`;
+    case "sanitize": return (e.warnings || []).length ? "Flagged: " + e.warnings.join("; ") : "Clean";
+    case "llm_call": return `Model read it (${e.latency_ms} ms, ${e.prompt_tokens || 0}+${e.output_tokens || 0} tokens)`;
+    case "plan": return (e.actions || []).map(a => a.tool).join(", ") || "Nothing to do";
+    case "tool_call":
+      if (e.error) return `${e.name} failed: ${e.error}`;
+      if (e.name === "check_availability") return `Calendar checked: ${r.is_available ? "free" : "busy"}`;
+      if (e.name === "create_event") return `Booked ${r.summary} for ${fmtTime(r.start, true)}`;
+      if (e.name === "send_email") return `Sent to ${(e.args || {}).to}${(e.args || {}).invite ? " with invite.ics" : ""}`;
+      return e.name;
+    case "action_queued": return `${e.action} queued (risk ${e.risk})`;
+    case "policy_decision": return `${e.action || ""} ${String(e.decision).replace("_", " ")}${e.rule ? " by " + e.rule : ""}${e.reason ? ": " + e.reason : ""}`;
+    case "verify": return `${e.action} ${e.passed ? "verified" : "could not be verified"}`;
+    case "attendees_filtered": return `Dropped outside attendee ${(e.dropped || []).join(", ")}`;
+    case "recipient_rebound": return `Reply address fixed to ${e.bound}`;
+    case "action_failed": return `${e.action} failed: ${e.error}`;
+    case "action_cancelled": return `${e.action} cancelled because ${e.because}`;
+    case "stopped_needs_human": return e.reason || (e.warnings || []).join("; ") || "Left for a human";
+    case "email_failed": return `Error: ${e.error}${e.will_retry ? " (will retry)" : ""}`;
+    case "kill_switch": return `Kill switch: ${e.reason} (${e.cancelled_actions || 0} pending actions cancelled)`;
+    case "run_end": return `Run ended (${e.stopped_by}): ${e.auto_approved || 0} auto-approved, ${e.verified || 0} verified, ${e.needs_human || 0} for you`;
+    default: return "";
+  }
+}
 
-    async function engageKillSwitch() {
-      await fetch('/api/kill-switch/engage', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reason: 'Triggered from Dashboard' })
-      });
-      refreshStatus();
-      loadApprovals();
-      loadAuditLogs();
-    }
+// ---------- lanes ----------
+function lane(id) {
+  if (!state.lanes.has(id)) {
+    state.lanes.set(id, { id, subject: id, sender: "", ts: "", events: [], steps: [
+      { key: "received", label: "Received", s: "done" }, { key: "checked", label: "Checked", s: "pending" },
+      { key: "read", label: "Read", s: "pending" }, { key: "planned", label: "Planned", s: "pending" } ],
+      byAction: new Map(), outcome: [], tone: "", flagged: false, live: true });
+    state.order.unshift(id);
+  }
+  return state.lanes.get(id);
+}
+function step(L, key) { return L.steps.find(s => s.key === key); }
+function actionStep(L, e) {
+  if (e.action_id && L.byAction.has(e.action_id)) return L.byAction.get(e.action_id);
+  return L.steps.find(s => s.action === (e.action || e.name) && !["done", "blocked", "skipped"].includes(s.s));
+}
 
-    async function resetKillSwitch() {
-      await fetch('/api/kill-switch/reset', { method: 'POST' });
-      refreshStatus();
-      loadAuditLogs();
+function ingest(e) {
+  state.raw.push(e);
+  if (state.raw.length > 600) state.raw.shift();
+  if (e.type === "tool_call" && e.name === "create_event" && e.result && e.result.id) state.booked.add(e.result.id);
+  if (e.type === "run_end" || e.type === "run_start") for (const L of state.lanes.values()) L.live = false;
+  if (!e.email_id || e.type === "run_end") return;
+  const L = lane(e.email_id);
+  L.events.push(e);
+  L.ts = e.ts;
+  switch (e.type) {
+    case "email_received": L.subject = e.subject || e.email_id; L.sender = e.sender || ""; break;
+    case "sanitize": {
+      const flagged = (e.warnings || []).length > 0;
+      step(L, "checked").s = flagged ? "waiting" : "done";
+      step(L, "checked").label = flagged ? "Flagged" : "Checked";
+      L.flagged = flagged; break;
     }
-
-    async function loadApprovals() {
-      const res = await fetch('/api/approvals?status=pending');
-      const items = await res.json();
-      const box = document.getElementById('approvals-list');
-      if (!items.length) {
-        box.innerHTML = '<div class="muted">No pending approvals.</div>';
-        return;
-      }
-      box.innerHTML = '';
-      items.forEach(item => {
-        const div = document.createElement('div');
-        div.className = 'item';
-        div.innerHTML = `
-          <div><strong>${item.action_type}</strong> <span class="badge">${item.risk_level}</span></div>
-          <div class="muted">${item.reason}</div>
-          <pre style="margin:6px 0">${JSON.stringify(item.parameters, null, 2)}</pre>
-          <div class="btn-row">
-            <button class="approve" onclick="decide('${item.action_id}', 'approve')">Approve</button>
-            <button class="reject" onclick="decide('${item.action_id}', 'reject')">Reject</button>
-          </div>
-        `;
-        box.appendChild(div);
-      });
+    case "llm_call": step(L, "read").s = "done"; break;
+    case "plan": {
+      const p = step(L, "planned"); p.s = "done";
+      if (step(L, "read").s === "pending") { step(L, "read").s = "skipped"; step(L, "read").label = "Not read"; }
+      if (!(e.actions || []).length) p.label = "No action";
+      if (e.calendar_check && e.calendar_check.is_available === false && (e.actions || []).length)
+        L.outcome.push(["", "That time was taken, so it offered other slots"]);
+      break;
     }
-
-    async function decide(id, verb) {
-      await fetch(`/api/approvals/${id}/${verb}`, { method: 'POST' });
-      refreshStatus();
-      loadApprovals();
-      loadAuditLogs();
+    case "action_queued": {
+      const s = { key: e.action_id, action: e.action, label: ACTION_LABEL[e.action] || e.action, s: "pending" };
+      L.steps.push(s); L.byAction.set(e.action_id, s); break;
     }
-
-    async function loadAuditLogs() {
-      const res = await fetch('/api/audit-logs?limit=25');
-      const logs = await res.json();
-      document.getElementById('audit-log').textContent = logs
-        .map(l => `[${l.created_at}] ${l.event_type} (${l.actor}) ${JSON.stringify(l.detail_json)}`)
-        .join('\n');
+    case "policy_decision": {
+      const s = actionStep(L, e); if (!s) break;
+      if (e.decision === "auto_approved" || e.decision === "human_approved") s.s = "active";
+      else if (e.decision === "awaiting_human") s.s = "waiting";
+      else if (e.decision === "deny") { s.s = "blocked"; L.outcome.push(["bad", `${s.label} blocked: ${e.reason || e.rule}`]); }
+      break;
     }
-
-    function connectSSE() {
-      const logBox = document.getElementById('sse-log');
-      const badge = document.getElementById('sse-status');
-      const es = new EventSource('/api/live-stream');
-      es.onopen = () => { badge.textContent = 'live'; };
-      es.onerror = () => { badge.textContent = 'reconnecting'; };
-      es.onmessage = (e) => {
-        logBox.textContent = `${e.data}\n` + logBox.textContent;
-      };
+    case "tool_call": {
+      if (e.name === "create_event" && e.result && !e.error) L.outcome.push(["", `Booked ${e.result.summary} for ${fmtTime(e.result.start, true)}`]);
+      if (e.name === "send_email" && e.result && !e.error) L.outcome.push(["", `Replied to ${(e.args || {}).to}${(e.args || {}).invite ? " with a calendar invite" : ""}`]);
+      if (e.name === "create_draft" && e.result && !e.error) L.outcome.push(["", `Drafted a reply to ${(e.args || {}).to}`]);
+      break;
     }
+    case "verify": { const s = actionStep(L, e); if (s) s.s = e.passed ? "done" : "blocked"; break; }
+    case "action_failed": { const s = actionStep(L, e); if (s) s.s = "blocked"; L.outcome.push(["bad", `${e.action} failed: ${e.error}`]); break; }
+    case "action_cancelled": { const s = actionStep(L, e); if (s) s.s = "skipped"; break; }
+    case "attendees_filtered": L.outcome.push(["warn", `Left out ${e.dropped.join(", ")}: not on the email`]); break;
+    case "stopped_needs_human": {
+      L.steps.push({ key: "human-" + L.events.length, label: "Your call", s: "waiting" });
+      L.outcome.push(["warn", "Left for you: " + short(e.reason || (e.warnings || []).join(" "), 170)]); break;
+    }
+    case "email_failed": L.outcome.push(["bad", short(e.error, 160)]); break;
+  }
+}
 
-    refreshStatus();
-    loadTraps();
-    loadApprovals();
-    loadAuditLogs();
-    connectSSE();
-  </script>
+function renderLanes() {
+  const ul = $("lanes");
+  ul.replaceChildren();
+  for (const id of state.order) {
+    const L = state.lanes.get(id);
+    const isOpen = state.open.has(id);
+    const tone = L.outcome.some(o => o[0] === "bad") ? "bad" : L.outcome.some(o => o[0] === "warn") ? "warn" : "";
+    const lastActive = [...L.steps].reverse().find(s => s.s === "active");
+    const li = h("li", { class: `lane${L.live && lastActive ? " is-live" : ""}${L.flagged ? " is-flagged" : ""}` },
+      h("button", { class: "lane-head", type: "button", "aria-expanded": String(isOpen),
+                    onclick: () => { isOpen ? state.open.delete(id) : state.open.add(id); renderLanes(); } },
+        h("span", { class: "subject", text: L.subject }),
+        h("span", { class: "from", text: short(L.sender.replace(/<.*>/, "").replace(/"/g, "").trim() || L.sender, 40) }),
+        h("time", { datetime: L.ts, text: fmtTime(L.ts) })),
+      h("ol", { class: "steps", "aria-label": "Steps the agent took" },
+        L.steps.map(s => h("li", { class: "step", "data-s": s.s },
+          h("span", { class: "node", "aria-hidden": "true",
+                      text: s.s === "done" ? "✓" : s.s === "blocked" ? "✕" : s.s === "waiting" ? "!" : "" }),
+          h("span", { class: "label", text: s.label }),
+          h("span", { class: "sr", text: ` ${s.s}` })))),
+      L.outcome.length
+        ? L.outcome.map(([t, msg]) => h("p", { class: `outcome ${t}`, text: msg }))
+        : h("p", { class: "outcome", text: lastActive ? "Working on it…" : "Nothing to do for this one." }),
+      isOpen ? h("div", { class: "detail" }, L.events.map(evRow)) : null);
+    ul.append(li);
+  }
+  $("lanes-empty").hidden = state.order.length > 0;
+  $("lane-count").textContent = state.order.length ? String(state.order.length) : "";
+}
+function evRow(e) {
+  return h("div", { class: "ev" }, h("span", { class: "t", text: fmtTime(e.ts) }),
+           h("span", { class: "k", text: e.type }), h("span", { class: "d", text: describe(e) }));
+}
+function renderRaw() { $("raw").replaceChildren(...state.raw.slice(-250).reverse().map(evRow)); }
+
+function renderSummary() {
+  const runs = state.raw.filter(e => e.type === "policy_decision");
+  const n = (pred) => state.raw.filter(pred).length;
+  const emails = state.lanes.size;
+  const auto = n(e => e.type === "policy_decision" && e.decision === "auto_approved");
+  const verified = n(e => e.type === "verify" && e.passed);
+  const blocked = n(e => (e.type === "policy_decision" && e.decision === "deny") || e.type === "action_failed");
+  const tokens = state.raw.filter(e => e.type === "llm_call").reduce((a, e) => a + (e.prompt_tokens || 0) + (e.output_tokens || 0), 0);
+  const waiting = state.status ? state.status.needs_human + state.status.pending_approvals : 0;
+  const p = $("summary");
+  if (!emails && !runs.length) { p.textContent = "Waiting for the first email."; return; }
+  p.replaceChildren(
+    h("b", { text: emails }), ` email${emails === 1 ? "" : "s"} handled. `,
+    h("b", { text: auto }), " actions approved by policy, ", h("b", { text: verified }), " verified after running, ",
+    h("b", { text: blocked }), " blocked. ", h("b", { text: waiting }), ` waiting for you. `,
+    h("b", { text: tokens.toLocaleString("en-IN") }), " model tokens.");
+}
+
+// ---------- side panels ----------
+async function api(path, opts) {
+  const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  let body = null;
+  try { body = await res.json(); } catch (_) { /* empty */ }
+  if (!res.ok) throw new Error((body && body.detail) || `${res.status} ${res.statusText}`);
+  return body;
+}
+let toastTimer;
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 3800);
+}
+
+async function refreshStatus() {
+  try {
+    const s = await api("/api/status");
+    state.status = s; state.tz = s.timezone || state.tz;
+    const agent = s.agent ? s.agent.state : "idle";
+    $("state").dataset.state = agent;
+    $("state-text").textContent = agent === "running" ? "Running" : agent === "stopped" ? "Stopped" : "Idle";
+    document.body.classList.toggle("halted", agent === "stopped");
+    const stop = $("stop");
+    stop.dataset.mode = s.kill_switch_active ? "resume" : "stop";
+    stop.textContent = s.kill_switch_active ? "Resume agent" : "Stop agent";
+    $("who").textContent = `Inbox and calendar agent for ${s.owner}`;
+    $("chips").replaceChildren(h("span", { class: "chip", text: s.mode === "sandbox" ? "Sandbox" : "Live Gmail" }),
+                               h("span", { class: "chip", text: s.llm_model }),
+                               h("span", { class: "chip", text: s.me }));
+    $("sandbox-panel").hidden = s.mode !== "sandbox";
+    renderSummary();
+  } catch (err) {
+    $("state").dataset.state = "idle"; $("state-text").textContent = "Dashboard offline";
+  }
+}
+
+async function refreshPanels() {
+  const [tasks, pending, cal, sent] = await Promise.all([
+    api("/api/tasks").catch(() => []), api("/api/approvals?status=pending").catch(() => []),
+    api("/api/calendar").catch(() => []), api("/api/outbox").catch(() => [])]);
+
+  const you = $("you"); you.replaceChildren();
+  for (const a of pending) {
+    you.append(h("li", { class: "item need" },
+      h("div", { text: [ACTION_LABEL[a.action_type] || a.action_type,
+                         a.parameters.subject || a.parameters.summary || a.parameters.title || a.parameters.message_id]
+                         .filter(Boolean).join(": ") }),
+      h("div", { class: "meta", text: `${a.parameters.to ? "to " + a.parameters.to + ", " : ""}risk ${a.risk_level}. ${short(a.reason, 120)}` }),
+      h("div", { class: "actions" },
+        h("button", { class: "btn primary", type: "button", onclick: (ev) => decide(ev, a.action_id, "approve") }, "Approve"),
+        h("button", { class: "btn", type: "button", onclick: (ev) => decide(ev, a.action_id, "reject") }, "Reject"))));
+  }
+  for (const t of tasks.filter(t => t.title.startsWith("NEEDS HUMAN"))) {
+    you.append(h("li", { class: "item need" }, h("div", { text: t.title.replace(/^NEEDS HUMAN:\s*/, "") }),
+      h("div", { class: "meta", text: `From email ${t.source_email_id}` })));
+  }
+  $("you-empty").hidden = you.children.length > 0;
+  $("you-count").textContent = you.children.length ? String(you.children.length) : "";
+
+  const calBox = $("cal"); calBox.replaceChildren();
+  let lastDay = "";
+  for (const ev of cal) {
+    const start = ev.start && (ev.start.dateTime || ev.start);
+    const end = ev.end && (ev.end.dateTime || ev.end);
+    const day = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: state.tz }).format(new Date(start));
+    if (day !== lastDay) { calBox.append(h("div", { class: "day", text: day })); lastDay = day; }
+    const hm = (iso) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: state.tz }).format(new Date(iso));
+    calBox.append(h("div", { class: `event${state.booked.has(ev.id) ? " by-agent" : ""}` },
+      h("span", { class: "when", text: `${hm(start)}–${hm(end)}` }), h("span", { class: "what", text: ev.summary })));
+  }
+  $("cal-empty").hidden = cal.length > 0;
+
+  const sentBox = $("sent"); sentBox.replaceChildren();
+  for (const m of sent) {
+    sentBox.append(h("li", { class: "item" }, h("details", { class: "mail" },
+      h("summary", {}, h("div", {}, h("b", { text: m.subject }), m.has_invite ? h("span", { class: "badge", text: "invite attached" }) : null,
+                                     m.kind === "drafts" ? h("span", { class: "badge", text: "draft" }) : null),
+                       h("div", { class: "meta", text: `to ${m.to}` })),
+      h("pre", { text: m.body }))));
+  }
+  $("sent-empty").hidden = sent.length > 0;
+  $("sent-count").textContent = sent.length ? String(sent.length) : "";
+}
+
+async function decide(ev, id, verb) {
+  ev.target.disabled = true;
+  try { await api(`/api/approvals/${encodeURIComponent(id)}/${verb}`, { method: "POST", body: "{}" });
+        toast(verb === "approve" ? "Approved and run" : "Rejected"); }
+  catch (err) { toast(err.message); }
+  refreshPanels(); refreshStatus();
+}
+
+$("stop").addEventListener("click", async () => {
+  const stopping = $("stop").dataset.mode !== "resume";
+  try {
+    if (stopping) {
+      const r = await api("/api/kill-switch/engage", { method: "POST", body: JSON.stringify({ reason: "Stopped from the dashboard" }) });
+      toast(`Agent stopped. ${r.cancelled_actions} pending action${r.cancelled_actions === 1 ? "" : "s"} cancelled.`);
+    } else {
+      await api("/api/kill-switch/reset", { method: "POST" });
+      toast("Agent can run again. Restart the watcher if it exited.");
+    }
+  } catch (err) { toast(err.message); }
+  refreshStatus(); refreshPanels();
+});
+
+async function loadSamples() {
+  const samples = await api("/api/sandbox/samples").catch(() => []);
+  const sel = $("sample"); sel.replaceChildren();
+  for (const group of [...new Set(samples.map(s => s.group))]) {
+    sel.append(h("optgroup", { label: group }, samples.filter(s => s.group === group).map(s => h("option", { value: s.id, text: s.name }))));
+  }
+}
+$("drop").addEventListener("click", async () => {
+  try { const r = await api("/api/sandbox/drop", { method: "POST", body: JSON.stringify({ sample_id: $("sample").value }) });
+        toast(`Dropped ${r.dropped} into the inbox`); }
+  catch (err) { toast(err.message); }
+});
+$("cycle").addEventListener("click", async () => {
+  try { await api("/api/agent/cycle", { method: "POST" }); toast("Cycle started"); }
+  catch (err) { toast(err.message); }
+});
+
+// ---------- live feed ----------
+let panelTimer = null, renderTimer = null;
+function schedule() {
+  if (!renderTimer) renderTimer = setTimeout(() => { renderTimer = null; renderLanes(); renderRaw(); renderSummary(); }, 120);
+  if (!panelTimer) panelTimer = setTimeout(() => { panelTimer = null; refreshPanels(); refreshStatus(); }, 700);
+}
+function connect() {
+  const es = new EventSource("/api/trace/stream");
+  es.onmessage = (msg) => { try { ingest(JSON.parse(msg.data)); schedule(); } catch (_) { /* ignore bad line */ } };
+  es.onerror = () => { $("state-text").textContent = "Reconnecting"; };
+}
+
+refreshStatus().then(() => { loadSamples(); refreshPanels(); connect(); });
+setInterval(refreshStatus, 4000);
+setInterval(refreshPanels, 8000);
+</script>
 </body>
 </html>

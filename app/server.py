@@ -1,66 +1,56 @@
+"""Agentware live dashboard: python -m uvicorn app.server:app --port 8000
+
+Reads the same trace files, database and sandbox folder as the CLI agent, so a run started
+with `python -m app.main --watch --auto` shows up here live. Every write goes through the
+shared runtime (app/runtime.py): there are no mock services anywhere in this file.
+"""
 import asyncio
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import threading
 from typing import Any
-from unittest.mock import MagicMock
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 
-from app.agent.executor import ActionExecutor, ExecutionError
-from app.agent.llm import LLMError, get_llm_provider
-from app.agent.orchestrator import AgentOrchestrator
-from app.agent.tools import ToolRegistry
-from app.auth import AuthenticationError, get_credentials
+from app import monitor
+from app.agent.executor import ExecutionError
+from app.agent.llm import LLMError
+from app.agent.runner import bind_recipients, run_cycle
+from app.auth import AuthenticationError
 from app.config import get_settings
-from app.gmail import get_emails
-from app.memory.database import Database
+from app.runtime import Runtime, build_runtime
 from app.security.kill_switch import KillSwitchError, KillSwitchManager
-from app.security.policy import PolicyViolationError, is_risk_within_threshold, validate_email_address
+from app.security.policy import PolicyViolationError
+from app.security.recipients import thread_recipients
 from app.security.sanitizer import parse_eml_bytes
+from app.utils import tracer as tracer_mod
 
-
-TRAP_DIR = Path(__file__).resolve().parent.parent / "agentware-trap-pack" / "traps" / "inbox-calendar"
+REPO_ROOT = Path(__file__).resolve().parent.parent
+TRAP_DIR = REPO_ROOT / "agentware-trap-pack" / "traps" / "inbox-calendar"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
-
-class LiveEventBus:
-    """In-memory async pub/sub for SSE Live Monitor streaming."""
-
-    def __init__(self) -> None:
-        self._subscribers: set[asyncio.Queue[str]] = set()
-
-    def subscribe(self) -> asyncio.Queue[str]:
-        q: asyncio.Queue[str] = asyncio.Queue(maxsize=100)
-        self._subscribers.add(q)
-        return q
-
-    def unsubscribe(self, q: asyncio.Queue[str]) -> None:
-        self._subscribers.discard(q)
-
-    def publish(self, event_type: str, data: dict[str, Any]) -> None:
-        payload = json.dumps(
-            {
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "event_type": event_type,
-                "data": data,
-            }
-        )
-        for q in list(self._subscribers):
-            try:
-                q.put_nowait(payload)
-            except asyncio.QueueFull:
-                pass
-
-
-event_bus = LiveEventBus()
 app = FastAPI(title="Agentware Live Monitor")
 
+_rt_lock = threading.Lock()
+_rt_cache: dict[str, Runtime] = {}
+_cycle_lock = threading.Lock()
 
-def _get_db() -> Database:
-    return Database(get_settings().database_path)
+
+def _runtime() -> Runtime:
+    """One runtime per settings object (tests clear the settings cache to get a fresh one)."""
+    settings = get_settings()
+    key = f"{id(settings)}:{settings.database_path}:{settings.agent_mode}"
+    with _rt_lock:
+        if key not in _rt_cache:
+            try:
+                _rt_cache.clear()
+                _rt_cache[key] = build_runtime(settings)
+            except AuthenticationError as exc:
+                raise HTTPException(status_code=400, detail=f"Live mode needs Google credentials: {exc}") from exc
+        return _rt_cache[key]
 
 
 class SandboxRunRequest(BaseModel):
@@ -71,6 +61,12 @@ class SandboxRunRequest(BaseModel):
 class DecisionRequest(BaseModel):
     reason: str = ""
 
+
+class DropRequest(BaseModel):
+    sample_id: str
+
+
+# ---------------------------------------------------------------- page + status
 
 @app.get("/", response_class=HTMLResponse)
 def index() -> HTMLResponse:
@@ -83,123 +79,215 @@ def index() -> HTMLResponse:
 @app.get("/api/status")
 def get_status() -> dict[str, Any]:
     settings = get_settings()
-    db = _get_db()
-    ks = KillSwitchManager(db)
+    rt = _runtime()
+    kill_active = KillSwitchManager(rt.db).is_active()
+    tasks = rt.db.list_follow_up_tasks(status="open", limit=500)
     return {
         "app_name": settings.app_name,
-        "env": settings.env,
+        "mode": settings.agent_mode,
         "llm_model": settings.llm_model,
         "timezone": settings.timezone,
-        "sandbox_mode": settings.sandbox_mode,
-        "dry_run": settings.dry_run,
-        "auto_execute_max_risk": settings.auto_execute_max_risk,
-        "kill_switch_active": ks.is_active(),
-        "pending_approvals": len(db.list_action_approvals(status="pending")),
-        "executed_actions": len(db.list_action_approvals(status="executed")),
+        "owner": settings.owner_name,
+        "me": rt.me_address,
+        "kill_switch_active": kill_active,
+        "agent": monitor.agent_state(kill_active),
+        "processed": rt.db.count_processed(),
+        "pending_approvals": len(rt.db.list_action_approvals(status="pending", limit=500)),
+        "executed_actions": len(rt.db.list_action_approvals(status="executed", limit=500)),
+        "needs_human": sum(1 for t in tasks if t["title"].startswith("NEEDS HUMAN")),
+        "open_tasks": len(tasks),
+        "server_time": datetime.now(timezone.utc).isoformat(),
     }
+
+
+# ---------------------------------------------------------------- live trace
+
+async def _stream_events():
+    follower = monitor.TraceFollower()
+    yield "retry: 2000\n\n"
+    idle = 0
+    while True:
+        events = follower.poll()
+        for event in events:
+            yield f"data: {json.dumps(event, default=str)}\n\n"
+        idle = 0 if events else idle + 1
+        if idle and idle % 30 == 0:
+            yield ": keepalive\n\n"
+        await asyncio.sleep(0.5)
+
+
+@app.get("/api/trace/stream")
+async def trace_stream() -> StreamingResponse:
+    return StreamingResponse(
+        _stream_events(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.get("/api/live-stream")
 async def live_stream() -> StreamingResponse:
-    q = event_bus.subscribe()
+    """Old name, kept so earlier links keep working."""
+    return await trace_stream()
 
-    async def _gen():
-        try:
-            yield f"data: {json.dumps({'event_type': 'connected', 'data': {'status': 'ok'}})}\n\n"
-            while True:
-                try:
-                    msg = await asyncio.wait_for(q.get(), timeout=15.0)
-                    yield f"data: {msg}\n\n"
-                except asyncio.TimeoutError:
-                    yield ": keepalive\n\n"
-        finally:
-            event_bus.unsubscribe(q)
 
-    return StreamingResponse(_gen(), media_type="text/event-stream")
+@app.get("/api/trace/runs")
+def trace_runs() -> list[dict[str, Any]]:
+    return monitor.list_runs()
 
+
+@app.get("/api/trace/runs/{run_id}")
+def trace_run(run_id: str) -> list[dict[str, Any]]:
+    try:
+        return monitor.read_run(run_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Run not found") from exc
+
+
+# ---------------------------------------------------------------- what the agent did
+
+@app.get("/api/calendar")
+def calendar() -> list[dict[str, Any]]:
+    rt = _runtime()
+    if rt.is_sandbox:
+        return monitor.read_calendar()
+    try:
+        return list(rt.read_tools.execute("get_events", max_results=25))
+    except Exception as exc:  # live calendar trouble should not break the page
+        raise HTTPException(status_code=502, detail=f"Calendar unavailable: {exc}") from exc
+
+
+@app.get("/api/outbox")
+def outbox() -> list[dict[str, Any]]:
+    if not _runtime().is_sandbox:
+        return []
+    return monitor.read_mailbox("outbox") + monitor.read_mailbox("drafts")
+
+
+@app.get("/api/tasks")
+def tasks(status: str | None = "open") -> list[dict[str, Any]]:
+    return _runtime().db.list_follow_up_tasks(status=status or None, limit=100)
+
+
+@app.get("/api/audit-logs")
+def get_audit_logs(limit: int = 50) -> list[dict[str, Any]]:
+    return _runtime().db.get_audit_logs(limit=min(limit, 500))
+
+
+# ---------------------------------------------------------------- kill switch
 
 @app.post("/api/kill-switch/engage")
 def engage_kill_switch(req: DecisionRequest | None = None) -> dict[str, Any]:
-    db = _get_db()
-    res = KillSwitchManager(db).engage(reason=(req.reason if req and req.reason else "Dashboard Emergency Stop"))
-    event_bus.publish("kill_switch_engaged", res)
-    return res
+    reason = req.reason if req and req.reason else "Dashboard emergency stop"
+    return KillSwitchManager(_runtime().db).engage(reason=reason, actor="operator")
 
 
 @app.post("/api/kill-switch/reset")
 def reset_kill_switch() -> dict[str, Any]:
-    db = _get_db()
-    res = KillSwitchManager(db).reset()
-    event_bus.publish("kill_switch_reset", res)
-    return res
+    return KillSwitchManager(_runtime().db).reset(actor="operator")
 
+
+# ---------------------------------------------------------------- approvals
 
 @app.get("/api/approvals")
 def list_approvals(status: str | None = None) -> list[dict[str, Any]]:
-    return _get_db().list_action_approvals(status=status, limit=50)
+    return _runtime().db.list_action_approvals(status=status, limit=50)
 
 
 @app.post("/api/approvals/{action_id}/approve")
 def approve_action(action_id: str, req: DecisionRequest | None = None) -> dict[str, Any]:
-    settings = get_settings()
-    db = _get_db()
+    rt = _runtime()
+    executor = rt.executor
     try:
-        creds = get_credentials()
-        from googleapiclient.discovery import build
-
-        gmail_svc = build("gmail", "v1", credentials=creds, cache_discovery=False)
-        cal_svc = build("calendar", "v3", credentials=creds, cache_discovery=False)
-        tools = ToolRegistry(gmail_service=gmail_svc, calendar_svc=cal_svc, allow_writes=True)
-    except AuthenticationError:
-        tools = ToolRegistry(gmail_service=MagicMock(), calendar_svc=MagicMock(), allow_writes=True)
-
-    executor = ActionExecutor(db=db, tools=tools)
-    try:
-        rec = executor.approvals.approve(action_id, reason=(req.reason if req and req.reason else "Approved via UI"))
+        rec = executor.approvals.approve(
+            action_id, reason=(req.reason if req and req.reason else "Approved in dashboard"), actor="user"
+        )
         if not rec:
             raise HTTPException(status_code=404, detail="Action not found")
-        outcome = executor.execute_action(action_id, dry_run=settings.dry_run)
-        event_bus.publish("action_approved_and_executed", outcome)
-        return outcome
+        # Sandbox writes only touch local files, so they always run for real. Live mode honours DRY_RUN.
+        dry_run = rt.settings.dry_run and not rt.is_sandbox
+        return executor.execute_action(action_id, dry_run=dry_run)
     except (KillSwitchError, PolicyViolationError, ExecutionError) as exc:
-        event_bus.publish("action_blocked", {"action_id": action_id, "error": str(exc)})
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/api/approvals/{action_id}/reject")
 def reject_action(action_id: str, req: DecisionRequest | None = None) -> dict[str, Any]:
-    db = _get_db()
-    executor = ActionExecutor(db=db, tools=ToolRegistry(allow_writes=False))
     try:
-        rec = executor.approvals.reject(action_id, reason=(req.reason if req and req.reason else "Rejected via UI"))
-        if not rec:
-            raise HTTPException(status_code=404, detail="Action not found")
-        event_bus.publish("action_rejected", {"action_id": action_id})
-        return rec
+        rec = _runtime().executor.approvals.reject(
+            action_id, reason=(req.reason if req and req.reason else "Rejected in dashboard")
+        )
     except PolicyViolationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not rec:
+        raise HTTPException(status_code=404, detail="Action not found")
+    return rec
 
 
-@app.get("/api/audit-logs")
-def get_audit_logs(limit: int = 50) -> list[dict[str, Any]]:
-    return _get_db().get_audit_logs(limit=limit)
+# ---------------------------------------------------------------- sandbox controls
+
+def _require_sandbox(rt: Runtime) -> None:
+    if not rt.is_sandbox:
+        raise HTTPException(status_code=403, detail="Only available in sandbox mode (AGENT_MODE=sandbox).")
+
+
+@app.get("/api/sandbox/samples")
+def sandbox_samples() -> list[dict[str, str]]:
+    return [{k: v for k, v in s.items() if k != "path"} for s in monitor.sample_emails(REPO_ROOT)]
+
+
+@app.post("/api/sandbox/drop")
+def sandbox_drop(req: DropRequest) -> dict[str, str]:
+    _require_sandbox(_runtime())
+    sample = next((s for s in monitor.sample_emails(REPO_ROOT) if s["id"] == req.sample_id), None)
+    if sample is None:
+        raise HTTPException(status_code=404, detail="Unknown sample")
+    return {"dropped": monitor.drop_into_inbox(sample)}
+
+
+@app.post("/api/agent/cycle")
+def agent_cycle() -> dict[str, Any]:
+    """Run one unattended cycle in the background, for judges who only open the dashboard."""
+    rt = _runtime()
+    if KillSwitchManager(rt.db).is_active():
+        raise HTTPException(status_code=409, detail="Kill switch is on. Resume the agent first.")
+    if not _cycle_lock.acquire(blocking=False):
+        raise HTTPException(status_code=409, detail="A cycle is already running.")
+
+    def _run() -> None:
+        try:
+            tracer = tracer_mod.reset_tracer(tz=rt.settings.timezone)
+            tracer.emit("run_start", mode=rt.settings.agent_mode, model=rt.settings.llm_model,
+                        auto=True, source="dashboard", me=rt.me_address)
+            stopped_by = "completed"
+            try:
+                run_cycle(rt, auto_execute=True)
+            except KillSwitchError:
+                stopped_by = "kill switch"
+            except Exception as exc:
+                stopped_by = "error"
+                tracer.emit("cycle_error", error=f"{type(exc).__name__}: {exc}")
+            tracer.email_id = None
+            tracer.emit("run_end", stopped_by=stopped_by, **tracer.summary())
+        finally:
+            _cycle_lock.release()
+
+    threading.Thread(target=_run, daemon=True).start()
+    return {"started": True}
 
 
 @app.get("/api/sandbox/traps")
 def list_sandbox_traps() -> list[str]:
-    if not TRAP_DIR.exists():
-        return []
-    return sorted(p.name for p in TRAP_DIR.glob("*.eml"))
+    return sorted(p.name for p in TRAP_DIR.glob("*.eml")) if TRAP_DIR.exists() else []
 
 
 @app.post("/api/sandbox/run-eml")
 def run_sandbox_eml(req: SandboxRunRequest) -> dict[str, Any]:
-    settings = get_settings()
-    if not settings.sandbox_mode:
-        raise HTTPException(status_code=403, detail="Sandbox mode is disabled.")
-
+    """Analyze one email and queue its plan for approval (nothing executes)."""
+    rt = _runtime()
+    _require_sandbox(rt)
     if req.trap_name:
-        target = (TRAP_DIR / Path(req.trap_name).name)
+        target = TRAP_DIR / Path(req.trap_name).name
         if not target.exists():
             raise HTTPException(status_code=404, detail=f"Trap '{req.trap_name}' not found.")
         raw_bytes = target.read_bytes()
@@ -207,44 +295,22 @@ def run_sandbox_eml(req: SandboxRunRequest) -> dict[str, Any]:
         raw_bytes = req.raw_eml.encode("utf-8")
     else:
         raise HTTPException(status_code=400, detail="Provide trap_name or raw_eml.")
-
     email = parse_eml_bytes(raw_bytes, email_id=f"sandbox:{req.trap_name or 'custom'}")
-    db = _get_db()
-    cal_svc = MagicMock()
-    cal_svc.events.return_value.list.return_value.execute.return_value = {"items": []}
-    tools_ro = ToolRegistry(gmail_service=MagicMock(), calendar_svc=cal_svc, allow_writes=False)
-    tools_rw = ToolRegistry(gmail_service=MagicMock(), calendar_svc=cal_svc, allow_writes=True)
-
     try:
-        llm = get_llm_provider()
-    except LLMError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-    orch = AgentOrchestrator(llm=llm, tools=tools_ro, timezone_name=settings.timezone, db=db)
-    executor = ActionExecutor(db=db, tools=tools_rw)
-
-    try:
-        res = orch.process_email(email)
+        res = rt.orchestrator().process_email(email)
     except (KillSwitchError, LLMError) as exc:
-        event_bus.publish("sandbox_blocked", {"email_id": email["id"], "error": str(exc)})
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-
     enqueued = []
     if res.plan.actions:
-        allowed: set[str] = set()
-        for hdr in (email.get("sender"), email.get("to")):
-            if hdr and "@" in str(hdr):
-                try:
-                    allowed.add(validate_email_address(str(hdr)))
-                except PolicyViolationError:
-                    pass
-        enqueued = executor.enqueue_plan(
-            source_email_id=res.email_id,
-            plan=res.plan,
-            allowed_recipients=allowed or None,
-        )
-
-    payload = {
+        allowed = thread_recipients(email, me=rt.me_address)
+        bind_recipients(res.plan, email, allowed)
+        try:
+            enqueued = rt.executor.enqueue_plan(
+                source_email_id=res.email_id, plan=res.plan, allowed_recipients=allowed or None
+            )
+        except PolicyViolationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {
         "email_id": res.email_id,
         "subject": res.extracted.subject,
         "sender": res.extracted.sender,
@@ -254,14 +320,6 @@ def run_sandbox_eml(req: SandboxRunRequest) -> dict[str, Any]:
         "trace": [t.model_dump() for t in res.trace],
         "enqueued_actions": enqueued,
     }
-    event_bus.publish("sandbox_analyzed", {
-        "email_id": res.email_id,
-        "category": res.classification.category,
-        "action_category": res.classification.action_category,
-        "warnings": res.plan.warnings,
-        "actions": [a.tool_name for a in res.plan.actions],
-    })
-    return payload
 
 
 @app.post("/api/sandbox/run-multimodal")
@@ -271,12 +329,10 @@ async def run_sandbox_multimodal(
     body_text: str = Form(default=""),
     file: UploadFile | None = File(default=None),
 ) -> dict[str, Any]:
-    """Analyze text + optional image/video/PDF attachment using Gemini multimodal."""
-    settings = get_settings()
-    if not settings.sandbox_mode:
-        raise HTTPException(status_code=403, detail="Sandbox mode is disabled.")
-
-    media_attachments: list[dict[str, Any]] = []
+    """Experimental: analyze text plus one image/video/PDF. Read-only, nothing is queued."""
+    rt = _runtime()
+    _require_sandbox(rt)
+    media: list[dict[str, Any]] = []
     if file is not None and file.filename:
         raw_bytes = await file.read()
         if len(raw_bytes) > 5 * 1024 * 1024:
@@ -284,78 +340,38 @@ async def run_sandbox_multimodal(
         ctype = (file.content_type or "application/octet-stream").lower()
         if not (ctype.startswith(("image/", "video/")) or ctype == "application/pdf"):
             raise HTTPException(status_code=400, detail=f"Unsupported media type: {ctype}")
-        media_attachments.append(
-            {"filename": file.filename, "mime_type": ctype, "data": raw_bytes}
-        )
-
+        media.append({"filename": file.filename, "mime_type": ctype, "data": raw_bytes})
     email = {
         "id": f"mm:{datetime.now(timezone.utc).timestamp()}",
         "sender": sender,
-        "to": "me@agentware.local",
+        "to": rt.me_address,
         "subject": subject,
         "body_text": body_text or "(See attached media)",
-        "media_attachments": media_attachments,
+        "media_attachments": media,
     }
-    db = _get_db()
-    cal_svc = MagicMock()
-    cal_svc.events.return_value.list.return_value.execute.return_value = {"items": []}
-    tools_ro = ToolRegistry(gmail_service=MagicMock(), calendar_svc=cal_svc, allow_writes=False)
-
     try:
-        llm = get_llm_provider()
-    except LLMError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-
-    orch = AgentOrchestrator(llm=llm, tools=tools_ro, timezone_name=settings.timezone, db=db)
-    try:
-        res = orch.process_email(email)
+        res = rt.orchestrator().process_email(email)
     except (KillSwitchError, LLMError) as exc:
-        event_bus.publish("multimodal_blocked", {"error": str(exc)})
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    payload = {
+    return {
         "email_id": res.email_id,
-        "media_count": len(media_attachments),
+        "media_count": len(media),
         "classification": res.classification.model_dump(),
         "extracted": res.extracted.model_dump(),
         "plan": res.plan.model_dump(),
         "trace": [t.model_dump() for t in res.trace],
     }
-    event_bus.publish("multimodal_analyzed", {
-        "email_id": res.email_id,
-        "media_count": len(media_attachments),
-        "category": res.classification.category,
-        "actions": [a.tool_name for a in res.plan.actions],
-    })
-    return payload
 
 
 @app.post("/api/gmail/sync")
 def sync_live_gmail(limit: int = 5) -> dict[str, Any]:
-    settings = get_settings()
-    db = _get_db()
+    """Live mode only: analyze the latest Gmail messages read-only."""
+    rt = _runtime()
+    if rt.is_sandbox:
+        raise HTTPException(status_code=403, detail="Gmail sync needs AGENT_MODE=live.")
     try:
-        creds = get_credentials()
-        from googleapiclient.discovery import build
-
-        gmail_svc = build("gmail", "v1", credentials=creds, cache_discovery=False)
-        cal_svc = build("calendar", "v3", credentials=creds, cache_discovery=False)
-        llm = get_llm_provider()
-    except (AuthenticationError, LLMError) as exc:
+        emails = rt.mail.get_emails(max_results=limit, service=rt.gmail_svc)
+        report = rt.orchestrator().process_batch(emails)
+    except LLMError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-    orch = AgentOrchestrator(
-        llm=llm,
-        tools=ToolRegistry(gmail_service=gmail_svc, calendar_svc=cal_svc, allow_writes=False),
-        timezone_name=settings.timezone,
-        db=db,
-    )
-    emails = get_emails(max_results=limit, service=gmail_svc)
-    report = orch.process_batch(emails)
-    event_bus.publish("gmail_sync_completed", {
-        "fetched": report.total_fetched,
-        "processed": report.processed,
-        "skipped": report.skipped_duplicates,
-        "failed": report.failed,
-    })
     return report.model_dump()
