@@ -11,7 +11,7 @@ from app.security.policy import (
 
 
 class ApprovalManager:
-    """Manages pending, approved, rejected, and cancelled action requests."""
+    """Manages pending, approved, rejected, and cancelled action requests with atomic transitions."""
 
     def __init__(self, db: Database) -> None:
         self.db = db
@@ -40,6 +40,7 @@ class ApprovalManager:
             idempotency_key=idem_key,
             reason=reason,
             risk_level=risk,
+            allowed_recipients=allowed_recipients,
         )
         self.db.log_audit(
             event_type="action_enqueued",
@@ -56,18 +57,22 @@ class ApprovalManager:
     def list_pending(self) -> list[dict[str, Any]]:
         return self.db.list_action_approvals(status="pending")
 
-    def approve(self, action_id: str, reason: str = "Approved by user") -> Optional[dict[str, Any]]:
+    def approve(
+        self, action_id: str, reason: str = "Approved by user", actor: str = "user"
+    ) -> Optional[dict[str, Any]]:
         record = self.db.get_action_approval(action_id)
         if not record:
             return None
-        if record["approval_status"] != "pending":
+        updated = self.db.update_action_approval_status(
+            action_id, "approved", reason=reason, expected_status="pending"
+        )
+        if not updated:
             raise PolicyViolationError(
                 f"Cannot approve action '{action_id}' with status '{record['approval_status']}'."
             )
-        updated = self.db.update_action_approval_status(action_id, "approved", reason=reason)
         self.db.log_audit(
-            event_type="action_approved",
-            actor="user",
+            event_type="action_approved" if actor == "user" else "auto_approved_by_policy",
+            actor=actor,
             action_id=action_id,
             source_email_id=record["source_email_id"],
             detail={"reason": reason},
@@ -82,7 +87,11 @@ class ApprovalManager:
             raise PolicyViolationError(
                 f"Cannot reject action '{action_id}' with status '{record['approval_status']}'."
             )
-        updated = self.db.update_action_approval_status(action_id, "rejected", reason=reason)
+        updated = self.db.update_action_approval_status(
+            action_id, "rejected", reason=reason, expected_status=record["approval_status"]
+        )
+        if not updated:
+            raise PolicyViolationError(f"Concurrent state change while rejecting '{action_id}'.")
         self.db.log_audit(
             event_type="action_rejected",
             actor="user",
@@ -100,7 +109,11 @@ class ApprovalManager:
             raise PolicyViolationError(
                 f"Cannot cancel action '{action_id}' with status '{record['approval_status']}'."
             )
-        updated = self.db.update_action_approval_status(action_id, "cancelled", reason=reason)
+        updated = self.db.update_action_approval_status(
+            action_id, "cancelled", reason=reason, expected_status=record["approval_status"]
+        )
+        if not updated:
+            raise PolicyViolationError(f"Concurrent state change while cancelling '{action_id}'.")
         self.db.log_audit(
             event_type="action_cancelled",
             actor="user",

@@ -163,7 +163,7 @@ def test_conflicting_meeting_suggests_alternatives():
     assert result.plan.calendar_check is not None
     assert result.plan.calendar_check.is_available is False
     assert len(result.plan.calendar_check.alternative_slots) >= 1
-    assert result.plan.actions[0].tool_name == "create_draft"
+    assert result.plan.actions[0].tool_name == "send_email"
 
 
 def test_email_with_deadlines():

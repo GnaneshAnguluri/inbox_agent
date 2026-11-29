@@ -64,6 +64,30 @@ ALLOWED_ARGUMENTS: dict[str, set[str]] = {
 }
 
 
+ALLOWED_EVENT_UPDATE_KEYS = {"summary", "description", "location", "start", "end", "attendees"}
+
+AUTO_EXECUTE: dict[str, str] = {
+    "create_follow_up_task": "always",
+    "create_draft": "always",
+    "create_event": "thread_participants_only",
+    "send_email": "thread_participants_only",
+    "update_event": "never",
+    "archive_email": "never",
+}
+MAX_SENDS_PER_HOUR = 10
+
+RISK_ORDER = {
+    RiskLevel.LOW.value: 1,
+    RiskLevel.MEDIUM.value: 2,
+    RiskLevel.HIGH.value: 3,
+    RiskLevel.CRITICAL.value: 4,
+}
+
+
+def is_risk_within_threshold(risk_level: str, max_risk: str) -> bool:
+    return RISK_ORDER.get(risk_level.lower(), 99) <= RISK_ORDER.get(max_risk.lower(), 2)
+
+
 def evaluate_policy(action_type: str) -> PolicyDecision:
     """Return the security policy decision for a given action type."""
     return ACTION_POLICIES.get(action_type, PolicyDecision.DENY)
@@ -133,6 +157,9 @@ def validate_action_policy(
         subject = str(parameters.get("subject", ""))
         if "\r" in subject or "\n" in subject:
             raise PolicyViolationError("Header injection detected in email subject.")
+        from app.security.egress import check_outbound
+
+        check_outbound(subject, str(parameters.get("body", "")))
 
     elif action_type == "create_event":
         summary = str(parameters.get("summary", "")).strip()
@@ -157,7 +184,13 @@ def validate_action_policy(
             raise PolicyViolationError("Calendar event end_time must be after start_time.")
 
         for attendee in parameters.get("attendees") or []:
-            validate_email_address(str(attendee))
+            att_addr = validate_email_address(str(attendee))
+            if allowed_recipients is not None and att_addr.lower() not in {
+                a.lower() for a in allowed_recipients
+            }:
+                raise PolicyViolationError(
+                    f"Unauthorised calendar attendee '{att_addr}' not in allowed participants."
+                )
 
     elif action_type == "update_event":
         if not str(parameters.get("event_id", "")).strip():
@@ -165,10 +198,27 @@ def validate_action_policy(
         updates = parameters.get("updates")
         if not isinstance(updates, dict) or not updates:
             raise PolicyViolationError("updates must be a non-empty dict for update_event.")
+        bad_keys = set(updates.keys()) - ALLOWED_EVENT_UPDATE_KEYS
+        if bad_keys:
+            raise PolicyViolationError(f"Disallowed update_event keys: {sorted(bad_keys)}")
+        if "attendees" in updates:
+            for att in updates["attendees"] or []:
+                email_val = att.get("email") if isinstance(att, dict) else str(att)
+                att_addr = validate_email_address(str(email_val))
+                if allowed_recipients is not None and att_addr.lower() not in {
+                    a.lower() for a in allowed_recipients
+                }:
+                    raise PolicyViolationError(f"Unauthorised attendee '{att_addr}' in update_event.")
 
     elif action_type == "create_follow_up_task":
         if not str(parameters.get("title", "")).strip():
             raise PolicyViolationError("Follow-up task title must be non-empty.")
+        due_date = parameters.get("due_date")
+        if due_date is not None and str(due_date).strip():
+            try:
+                datetime.fromisoformat(str(due_date).strip())
+            except ValueError as exc:
+                raise PolicyViolationError(f"Invalid ISO due_date '{due_date}'.") from exc
 
     elif action_type == "archive_email":
         if not str(parameters.get("message_id", "")).strip():

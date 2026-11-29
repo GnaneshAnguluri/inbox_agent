@@ -13,6 +13,8 @@ class Settings(BaseSettings):
 
     app_name: str = "Agentware"
     env: str = "development"
+    agent_mode: str = "sandbox"
+    owner_name: str = "Gnanesh"
     log_level: str = "INFO"
     dry_run: bool = True
     database_path: str = "agentware.db"
@@ -23,8 +25,10 @@ class Settings(BaseSettings):
     calendar_credentials_path: str = "credentials/calendar_credentials.json"
 
     llm_provider: str = "gemini"
-    llm_model: str = "gemini-3.8-flash"
+    llm_model: str = "gemini-3.5-flash-lite"
     gemini_api_key: str = ""
+    auto_execute_max_risk: str = "medium"
+    sandbox_mode: bool = True
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 

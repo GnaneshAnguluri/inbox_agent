@@ -1,23 +1,37 @@
+from contextlib import contextmanager
+from datetime import datetime, timezone
 import json
 import sqlite3
-from datetime import datetime, timezone
-from typing import Any, Optional
+import threading
+from typing import Any, Iterator, Optional
 
 
 class Database:
-    """SQLite-backed memory store for events, approvals, traces, tasks, and audit logs."""
+    """Thread-safe SQLite-backed store (WAL mode) for emails, approvals, kill switch, and audit logs."""
 
     def __init__(self, db_path: str = "agentware.db") -> None:
         self.db_path = db_path
+        self._write_lock = threading.Lock()
         self._init_schema()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(self.db_path, timeout=30.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
+            conn.execute("PRAGMA busy_timeout=30000;")
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def _init_schema(self) -> None:
-        with self._connect() as conn:
+        with self._write_lock, self._connect() as conn:
             conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS events (
@@ -61,6 +75,7 @@ class Database:
                     action_type TEXT NOT NULL,
                     parameters_json TEXT NOT NULL,
                     parameters_hash TEXT NOT NULL,
+                    allowed_recipients_json TEXT,
                     idempotency_key TEXT UNIQUE NOT NULL,
                     reason TEXT NOT NULL,
                     risk_level TEXT NOT NULL,
@@ -91,9 +106,71 @@ class Database:
                     detail_json TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS kill_switch_state (
+                    scope TEXT PRIMARY KEY,
+                    active INTEGER NOT NULL DEFAULT 0,
+                    reason TEXT,
+                    triggered_by TEXT,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_processed_status ON processed_emails(status);
+                CREATE INDEX IF NOT EXISTS idx_approvals_status_created ON action_approvals(approval_status, created_at DESC);
+                CREATE INDEX IF NOT EXISTS idx_audit_action ON audit_logs(action_id);
                 """
             )
+            # Safe migration for existing agentware.db files
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(action_approvals)").fetchall()}
+            if "allowed_recipients_json" not in cols:
+                conn.execute("ALTER TABLE action_approvals ADD COLUMN allowed_recipients_json TEXT;")
 
+    # --- Kill Switch ---
+    def engage_kill_switch(self, scope: str, reason: str, triggered_by: str) -> int:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._write_lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO kill_switch_state (scope, active, reason, triggered_by, updated_at)
+                VALUES (?, 1, ?, ?, ?)
+                ON CONFLICT(scope) DO UPDATE SET
+                    active = 1, reason = excluded.reason,
+                    triggered_by = excluded.triggered_by, updated_at = excluded.updated_at
+                """,
+                (scope, reason, triggered_by, now),
+            )
+            cur = conn.execute(
+                """
+                UPDATE action_approvals
+                SET approval_status = 'cancelled',
+                    reason = ?,
+                    decided_at = ?
+                WHERE approval_status IN ('pending', 'approved')
+                """,
+                (f"Cancelled by Kill Switch: {reason}", now),
+            )
+            return int(cur.rowcount)
+
+    def reset_kill_switch(self, scope: str) -> None:
+        now = datetime.now(timezone.utc).isoformat()
+        with self._write_lock, self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO kill_switch_state (scope, active, reason, triggered_by, updated_at)
+                VALUES (?, 0, '', '', ?)
+                ON CONFLICT(scope) DO UPDATE SET active = 0, updated_at = excluded.updated_at
+                """,
+                (scope, now),
+            )
+
+    def is_kill_switch_active(self, scope: str = "global") -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT active FROM kill_switch_state WHERE scope = ?", (scope,)
+            ).fetchone()
+        return bool(row and row["active"] == 1)
+
+    # --- Processed Emails ---
     def has_processed_email(self, email_id: str) -> bool:
         with self._connect() as conn:
             row = conn.execute(
@@ -131,7 +208,7 @@ class Database:
         error: Optional[str] = None,
     ) -> None:
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as conn:
+        with self._write_lock, self._connect() as conn:
             conn.execute(
                 """
                 INSERT INTO processed_emails (
@@ -168,6 +245,7 @@ class Database:
                 ),
             )
 
+    # --- Audit Logs & Tasks ---
     def log_audit(
         self,
         event_type: str,
@@ -177,7 +255,7 @@ class Database:
         source_email_id: Optional[str] = None,
     ) -> int:
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as conn:
+        with self._write_lock, self._connect() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO audit_logs (action_id, source_email_id, event_type, actor, detail_json, created_at)
@@ -187,15 +265,17 @@ class Database:
             )
             return int(cur.lastrowid)
 
-    def get_audit_logs(self, action_id: Optional[str] = None) -> list[dict[str, Any]]:
+    def get_audit_logs(self, action_id: Optional[str] = None, limit: int = 100) -> list[dict[str, Any]]:
         with self._connect() as conn:
             if action_id:
                 rows = conn.execute(
-                    "SELECT * FROM audit_logs WHERE action_id = ? ORDER BY id ASC",
-                    (action_id,),
+                    "SELECT * FROM audit_logs WHERE action_id = ? ORDER BY id ASC LIMIT ?",
+                    (action_id, limit),
                 ).fetchall()
             else:
-                rows = conn.execute("SELECT * FROM audit_logs ORDER BY id DESC").fetchall()
+                rows = conn.execute(
+                    "SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?", (limit,)
+                ).fetchall()
         return [{**dict(r), "detail_json": json.loads(r["detail_json"])} for r in rows]
 
     def create_follow_up_task(
@@ -206,7 +286,7 @@ class Database:
         notes: str = "",
     ) -> dict[str, Any]:
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as conn:
+        with self._write_lock, self._connect() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO follow_up_tasks (source_email_id, title, due_date, notes, status, created_at)
@@ -218,6 +298,7 @@ class Database:
             row = conn.execute("SELECT * FROM follow_up_tasks WHERE id = ?", (task_id,)).fetchone()
         return dict(row)
 
+    # --- Action Approvals ---
     def create_action_approval(
         self,
         action_id: str,
@@ -228,9 +309,15 @@ class Database:
         idempotency_key: str,
         reason: str,
         risk_level: str,
+        allowed_recipients: set[str] | list[str] | None = None,
     ) -> dict[str, Any]:
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as conn:
+        allowed_json = (
+            json.dumps(sorted({a.lower() for a in allowed_recipients}))
+            if allowed_recipients is not None
+            else None
+        )
+        with self._write_lock, self._connect() as conn:
             existing = conn.execute(
                 "SELECT * FROM action_approvals WHERE idempotency_key = ?",
                 (idempotency_key,),
@@ -241,9 +328,9 @@ class Database:
                 """
                 INSERT INTO action_approvals (
                     action_id, source_email_id, action_type, parameters_json, parameters_hash,
-                    idempotency_key, reason, risk_level, approval_status, created_at
+                    allowed_recipients_json, idempotency_key, reason, risk_level, approval_status, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
                 """,
                 (
                     action_id,
@@ -251,6 +338,7 @@ class Database:
                     action_type,
                     json.dumps(parameters, sort_keys=True),
                     parameters_hash,
+                    allowed_json,
                     idempotency_key,
                     reason,
                     risk_level,
@@ -269,16 +357,18 @@ class Database:
             ).fetchone()
         return self._hydrate_action(row) if row else None
 
-    def list_action_approvals(self, status: Optional[str] = None) -> list[dict[str, Any]]:
+    def list_action_approvals(
+        self, status: Optional[str] = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
         with self._connect() as conn:
             if status:
                 rows = conn.execute(
-                    "SELECT * FROM action_approvals WHERE approval_status = ? ORDER BY created_at DESC",
-                    (status,),
+                    "SELECT * FROM action_approvals WHERE approval_status = ? ORDER BY created_at DESC LIMIT ?",
+                    (status, limit),
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    "SELECT * FROM action_approvals ORDER BY created_at DESC"
+                    "SELECT * FROM action_approvals ORDER BY created_at DESC LIMIT ?", (limit,)
                 ).fetchall()
         return [self._hydrate_action(r) for r in rows]
 
@@ -289,37 +379,59 @@ class Database:
         reason: Optional[str] = None,
         result: Optional[dict[str, Any]] = None,
         error: Optional[str] = None,
+        expected_status: Optional[str] = None,
     ) -> Optional[dict[str, Any]]:
         now = datetime.now(timezone.utc).isoformat()
         decided_at = now if new_status in ("approved", "rejected", "cancelled") else None
-        executed_at = now if new_status in ("executed", "failed") else None
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM action_approvals WHERE action_id = ?", (action_id,)
-            ).fetchone()
-            if not row:
+        executed_at = now if new_status in ("executed", "failed", "dry_run") else None
+        with self._write_lock, self._connect() as conn:
+            if expected_status is not None:
+                cur = conn.execute(
+                    """
+                    UPDATE action_approvals
+                    SET approval_status = ?,
+                        reason = COALESCE(?, reason),
+                        decided_at = COALESCE(?, decided_at),
+                        executed_at = COALESCE(?, executed_at),
+                        result_json = COALESCE(?, result_json),
+                        error = COALESCE(?, error)
+                    WHERE action_id = ? AND approval_status = ?
+                    """,
+                    (
+                        new_status,
+                        reason,
+                        decided_at,
+                        executed_at,
+                        json.dumps(result) if result is not None else None,
+                        error,
+                        action_id,
+                        expected_status,
+                    ),
+                )
+            else:
+                cur = conn.execute(
+                    """
+                    UPDATE action_approvals
+                    SET approval_status = ?,
+                        reason = COALESCE(?, reason),
+                        decided_at = COALESCE(?, decided_at),
+                        executed_at = COALESCE(?, executed_at),
+                        result_json = COALESCE(?, result_json),
+                        error = COALESCE(?, error)
+                    WHERE action_id = ?
+                    """,
+                    (
+                        new_status,
+                        reason,
+                        decided_at,
+                        executed_at,
+                        json.dumps(result) if result is not None else None,
+                        error,
+                        action_id,
+                    ),
+                )
+            if cur.rowcount == 0:
                 return None
-            conn.execute(
-                """
-                UPDATE action_approvals
-                SET approval_status = ?,
-                    reason = COALESCE(?, reason),
-                    decided_at = COALESCE(?, decided_at),
-                    executed_at = COALESCE(?, executed_at),
-                    result_json = COALESCE(?, result_json),
-                    error = COALESCE(?, error)
-                WHERE action_id = ?
-                """,
-                (
-                    new_status,
-                    reason,
-                    decided_at,
-                    executed_at,
-                    json.dumps(result) if result is not None else None,
-                    error,
-                    action_id,
-                ),
-            )
             updated = conn.execute(
                 "SELECT * FROM action_approvals WHERE action_id = ?", (action_id,)
             ).fetchone()
@@ -329,6 +441,8 @@ class Database:
     def _hydrate_action(row: sqlite3.Row) -> dict[str, Any]:
         data = dict(row)
         data["parameters"] = json.loads(data.pop("parameters_json"))
+        raw_allowed = data.pop("allowed_recipients_json", None)
+        data["allowed_recipients"] = json.loads(raw_allowed) if raw_allowed else None
         if data.get("result_json"):
             data["result"] = json.loads(data.pop("result_json"))
         else:
@@ -346,7 +460,7 @@ class Database:
         payload: dict[str, Any],
     ) -> int:
         now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as conn:
+        with self._write_lock, self._connect() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO events (source, sender, subject, category, payload, created_at)
@@ -355,44 +469,3 @@ class Database:
                 (source, sender, subject, category, json.dumps(payload), now),
             )
             return int(cur.lastrowid)
-
-    def create_approval(self, action_type: str, payload: dict[str, Any], reason: str = "") -> int:
-        now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as conn:
-            cur = conn.execute(
-                """
-                INSERT INTO approvals (action_type, payload, status, reason, created_at)
-                VALUES (?, ?, 'pending', ?, ?)
-                """,
-                (action_type, json.dumps(payload), reason, now),
-            )
-            return int(cur.lastrowid)
-
-    def list_approvals(self, status: Optional[str] = None) -> list[dict[str, Any]]:
-        with self._connect() as conn:
-            if status:
-                rows = conn.execute(
-                    "SELECT * FROM approvals WHERE status = ? ORDER BY id DESC", (status,)
-                ).fetchall()
-            else:
-                rows = conn.execute("SELECT * FROM approvals ORDER BY id DESC").fetchall()
-        return [{**dict(row), "payload": json.loads(row["payload"])} for row in rows]
-
-    def decide_approval(
-        self, approval_id: int, approved: bool, reason: str = ""
-    ) -> Optional[dict[str, Any]]:
-        status = "approved" if approved else "rejected"
-        now = datetime.now(timezone.utc).isoformat()
-        with self._connect() as conn:
-            cur = conn.execute(
-                """
-                UPDATE approvals
-                SET status = ?, reason = ?, decided_at = ?
-                WHERE id = ?
-                """,
-                (status, reason, now, approval_id),
-            )
-            if cur.rowcount == 0:
-                return None
-            row = conn.execute("SELECT * FROM approvals WHERE id = ?", (approval_id,)).fetchone()
-        return {**dict(row), "payload": json.loads(row["payload"])} if row else None

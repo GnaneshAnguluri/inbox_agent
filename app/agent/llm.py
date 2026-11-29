@@ -1,11 +1,14 @@
 from abc import ABC, abstractmethod
 import time
-from typing import TypeVar
+from typing import Any, TypeVar
+import httpx
 from pydantic import BaseModel, ValidationError
-from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
+from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential_jitter
 
 from app.config import get_settings
+from app.security import kill_switch
 from app.utils.logger import get_logger
+from app.utils.tracer import get_tracer
 
 logger = get_logger(__name__)
 
@@ -29,6 +32,7 @@ class LLMProvider(ABC):
         prompt: str,
         schema: type[T],
         system_instruction: str = "",
+        media_parts: list[dict[str, Any]] | None = None,
     ) -> T:
         """Generate a structured Pydantic response matching `schema`."""
 
@@ -56,10 +60,16 @@ class GeminiProvider(LLMProvider):
     @retry(
         retry=retry_if_exception_type(TransientLLMError),
         stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=1, max=8),
+        wait=wait_exponential_jitter(initial=1, max=10, jitter=2),
         reraise=True,
     )
-    def _call_model(self, prompt: str, schema: type[T], system_instruction: str):
+    def _call_model(
+        self,
+        prompt: str,
+        schema: type[T],
+        system_instruction: str,
+        media_parts: list[dict[str, Any]] | None = None,
+    ):
         from google.genai import types
         from google.genai.errors import APIError
 
@@ -71,11 +81,22 @@ class GeminiProvider(LLMProvider):
         if system_instruction:
             config.system_instruction = system_instruction
 
+        contents: Any = prompt
+        if media_parts:
+            parts: list[Any] = [prompt]
+            for item in media_parts:
+                raw_data = item.get("data")
+                mime_type = item.get("mime_type")
+                if isinstance(raw_data, (bytes, bytearray)) and mime_type:
+                    parts.append(types.Part.from_bytes(data=bytes(raw_data), mime_type=mime_type))
+            contents = parts
+
         start = time.monotonic()
+        kill_switch.check("llm")
         try:
             response = self._client.models.generate_content(
                 model=self.model,
-                contents=prompt,
+                contents=contents,
                 config=config,
             )
         except APIError as exc:
@@ -85,6 +106,9 @@ class GeminiProvider(LLMProvider):
                 raise TransientLLMError(f"Transient Gemini API error (code={status}).") from exc
             logger.error("Gemini API error (code=%s)", status)
             raise LLMError(f"Gemini API error (code={status}): {exc}") from exc
+        except (TimeoutError, ConnectionError, httpx.HTTPError) as exc:
+            logger.warning("Transient network error (%s); retrying if attempts remain", type(exc).__name__)
+            raise TransientLLMError(f"Transient network error: {type(exc).__name__}") from exc
         except Exception as exc:
             logger.error("Unexpected LLM error: %s", type(exc).__name__)
             raise LLMError(f"Unexpected LLM request failure: {type(exc).__name__}") from exc
@@ -101,6 +125,14 @@ class GeminiProvider(LLMProvider):
             prompt_tokens,
             output_tokens,
         )
+        get_tracer().emit(
+            "llm_call",
+            schema=schema.__name__,
+            model=self.model,
+            latency_ms=elapsed_ms,
+            prompt_tokens=prompt_tokens,
+            output_tokens=output_tokens,
+        )
         return response
 
     def generate_structured(
@@ -108,17 +140,21 @@ class GeminiProvider(LLMProvider):
         prompt: str,
         schema: type[T],
         system_instruction: str = "",
+        media_parts: list[dict[str, Any]] | None = None,
     ) -> T:
-        response = self._call_model(prompt, schema, system_instruction)
-        raw_text = getattr(response, "text", None) or ""
-        if not raw_text.strip():
-            raise LLMError("LLM returned an empty response.")
-
-        try:
-            return schema.model_validate_json(raw_text)
-        except ValidationError as exc:
-            logger.warning("LLM returned malformed structured output for schema=%s", schema.__name__)
-            raise LLMError("LLM response failed structured schema validation.") from exc
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            response = self._call_model(prompt, schema, system_instruction, media_parts=media_parts)
+            raw_text = getattr(response, "text", None) or ""
+            if not raw_text.strip():
+                last_exc = LLMError("LLM returned an empty response.")
+                continue
+            try:
+                return schema.model_validate_json(raw_text)
+            except ValidationError as exc:
+                logger.warning("Malformed structured output (attempt %d/2) for schema=%s", attempt + 1, schema.__name__)
+                last_exc = exc
+        raise LLMError("LLM response failed structured schema validation.") from last_exc
 
 
 def get_llm_provider() -> LLMProvider:

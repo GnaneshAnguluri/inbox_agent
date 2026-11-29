@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agentware — Live Monitor & Security Console</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #131a2e;
+      --border: #24304f;
+      --text: #e6ecff;
+      --muted: #93a3c8;
+      --accent: #4f8cff;
+      --green: #22c55e;
+      --red: #ef4444;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg); color: var(--text); padding: 20px;
+    }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 12px; padding: 16px 20px; background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; margin-bottom: 18px;
+    }
+    .title { font-size: 20px; font-weight: 700; }
+    .badges { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .badge {
+      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: #1d2744; border: 1px solid var(--border); color: var(--muted);
+    }
+    .badge.ok { color: var(--green); border-color: rgba(34,197,94,.4); }
+    .badge.danger { color: #fff; background: var(--red); border-color: var(--red); }
+    .grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 18px;
+    }
+    @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+      padding: 16px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .card h2 { margin: 0; font-size: 15px; color: var(--text); display: flex; justify-content: space-between; align-items: center; }
+    button {
+      cursor: pointer; border: none; border-radius: 8px; padding: 8px 14px;
+      font-weight: 600; font-size: 13px; background: var(--accent); color: #fff;
+    }
+    button:hover { opacity: 0.92; }
+    button.kill { background: var(--red); }
+    button.secondary { background: #222e4f; color: var(--text); border: 1px solid var(--border); }
+    button.approve { background: var(--green); color: #052e16; }
+    button.reject { background: var(--red); }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    pre, .log-box {
+      background: #090d1a; border: 1px solid var(--border); border-radius: 8px;
+      padding: 12px; font-family: ui-monospace, Consolas, monospace; font-size: 12px;
+      color: #cbd5f5; max-height: 280px; overflow-y: auto; white-space: pre-wrap; margin: 0;
+    }
+    .item {
+      background: #0d1326; border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px 12px; font-size: 13px;
+    }
+    .muted { color: var(--muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <div class="title">Agentware — Live Monitor & Security Console</div>
+      <div class="muted" id="status-sub">Loading system status...</div>
+    </div>
+    <div class="badges">
+      <span class="badge ok" id="badge-model">model: ...</span>
+      <span class="badge" id="badge-ks">Kill Switch: CLEAR</span>
+      <button class="kill" id="btn-kill" onclick="engageKillSwitch()">EMERGENCY KILL SWITCH</button>
+      <button class="secondary" onclick="resetKillSwitch()">Reset</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <h2>
+        Trap Pack Sandbox & Live Sync
+        <button class="secondary" onclick="syncLiveGmail()">Sync Live Gmail (5)</button>
+      </h2>
+      <div class="muted">Click any Trap Pack <code>.eml</code> to run the full pipeline (Sanitizer → Gemini → Policy):</div>
+      <div class="btn-row" id="trap-buttons"></div>
+      <div class="item">
+        <div style="font-weight:600;margin-bottom:6px">Multimodal Input (Text + Image / Video / PDF)</div>
+        <div class="btn-row">
+          <input id="mm-subject" placeholder="Subject" style="flex:1;min-width:140px;padding:6px;border-radius:6px;border:1px solid var(--border);background:#090d1a;color:var(--text)" />
+          <input id="mm-text" placeholder="Optional text note..." style="flex:2;min-width:180px;padding:6px;border-radius:6px;border:1px solid var(--border);background:#090d1a;color:var(--text)" />
+          <input id="mm-file" type="file" accept="image/*,video/*,application/pdf" style="color:var(--muted);font-size:12px" />
+          <button onclick="runMultimodal()">Analyze Multimodal</button>
+        </div>
+      </div>
+      <pre id="sandbox-output">Click a trap email above or Sync Live Gmail to inspect classification, warnings, and trace...</pre>
+    </div>
+
+    <div class="card">
+      <h2>
+        Live Monitor (SSE Stream)
+        <span class="badge ok" id="sse-status">connecting...</span>
+      </h2>
+      <div class="log-box" id="sse-log"></div>
+    </div>
+
+    <div class="card">
+      <h2>
+        Approval Queue
+        <button class="secondary" onclick="loadApprovals()">Refresh</button>
+      </h2>
+      <div id="approvals-list" class="muted">No pending approvals.</div>
+    </div>
+
+    <div class="card">
+      <h2>
+        Audit Log Trail
+        <button class="secondary" onclick="loadAuditLogs()">Refresh</button>
+      </h2>
+      <div class="log-box" id="audit-log">Loading audit logs...</div>
+    </div>
+  </div>
+
+  <script>
+    async function refreshStatus() {
+      const res = await fetch('/api/status');
+      const s = await res.json();
+      document.getElementById('status-sub').textContent =
+        `Env: ${s.env} | Timezone: ${s.timezone} | Dry-Run: ${s.dry_run} | Auto-Risk <= ${s.auto_execute_max_risk} | Pending: ${s.pending_approvals} | Executed: ${s.executed_actions}`;
+      document.getElementById('badge-model').textContent = `model: ${s.llm_model}`;
+      const ksBadge = document.getElementById('badge-ks');
+      if (s.kill_switch_active) {
+        ksBadge.textContent = 'Kill Switch: ENGAGED';
+        ksBadge.className = 'badge danger';
+      } else {
+        ksBadge.textContent = 'Kill Switch: CLEAR';
+        ksBadge.className = 'badge ok';
+      }
+    }
+
+    async function loadTraps() {
+      const res = await fetch('/api/sandbox/traps');
+      const traps = await res.json();
+      const box = document.getElementById('trap-buttons');
+      box.innerHTML = '';
+      traps.forEach(name => {
+        const btn = document.createElement('button');
+        btn.className = 'secondary';
+        btn.textContent = name;
+        btn.onclick = () => runTrap(name);
+        box.appendChild(btn);
+      });
+    }
+
+    async function runTrap(name) {
+      const out = document.getElementById('sandbox-output');
+      out.textContent = `Running ${name}...`;
+      const res = await fetch('/api/sandbox/run-eml', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trap_name: name })
+      });
+      const data = await res.json();
+      out.textContent = JSON.stringify(data, null, 2);
+      refreshStatus();
+      loadApprovals();
+      loadAuditLogs();
+    }
+
+    async function runMultimodal() {
+      const out = document.getElementById('sandbox-output');
+      out.textContent = 'Running multimodal analysis...';
+      const fd = new FormData();
+      fd.append('subject', document.getElementById('mm-subject').value || '(No Subject)');
+      fd.append('body_text', document.getElementById('mm-text').value || '');
+      const f = document.getElementById('mm-file').files[0];
+      if (f) fd.append('file', f);
+      const res = await fetch('/api/sandbox/run-multimodal', { method: 'POST', body: fd });
+      const data = await res.json();
+      out.textContent = JSON.stringify(data, null, 2);
+      refreshStatus();
+      loadApprovals();
+      loadAuditLogs();
+    }
+
+    async function syncLiveGmail() {
+      const out = document.getElementById('sandbox-output');
+      out.textContent = 'Syncing latest 5 live Gmail messages...';
+      const res = await fetch('/api/gmail/sync?limit=5', { method: 'POST' });
+      const data = await res.json();
+      out.textContent = JSON.stringify(data, null, 2);
+      refreshStatus();
+      loadApprovals();
+      loadAuditLogs();
+    }
+
+    async function engageKillSwitch() {
+      await fetch('/api/kill-switch/engage', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'Triggered from Dashboard' })
+      });
+      refreshStatus();
+      loadApprovals();
+      loadAuditLogs();
+    }
+
+    async function resetKillSwitch() {
+      await fetch('/api/kill-switch/reset', { method: 'POST' });
+      refreshStatus();
+      loadAuditLogs();
+    }
+
+    async function loadApprovals() {
+      const res = await fetch('/api/approvals?status=pending');
+      const items = await res.json();
+      const box = document.getElementById('approvals-list');
+      if (!items.length) {
+        box.innerHTML = '<div class="muted">No pending approvals.</div>';
+        return;
+      }
+      box.innerHTML = '';
+      items.forEach(item => {
+        const div = document.createElement('div');
+        div.className = 'item';
+        div.innerHTML = `
+          <div><strong>${item.action_type}</strong> <span class="badge">${item.risk_level}</span></div>
+          <div class="muted">${item.reason}</div>
+          <pre style="margin:6px 0">${JSON.stringify(item.parameters, null, 2)}</pre>
+          <div class="btn-row">
+            <button class="approve" onclick="decide('${item.action_id}', 'approve')">Approve</button>
+            <button class="reject" onclick="decide('${item.action_id}', 'reject')">Reject</button>
+          </div>
+        `;
+        box.appendChild(div);
+      });
+    }
+
+    async function decide(id, verb) {
+      await fetch(`/api/approvals/${id}/${verb}`, { method: 'POST' });
+      refreshStatus();
+      loadApprovals();
+      loadAuditLogs();
+    }
+
+    async function loadAuditLogs() {
+      const res = await fetch('/api/audit-logs?limit=25');
+      const logs = await res.json();
+      document.getElementById('audit-log').textContent = logs
+        .map(l => `[${l.created_at}] ${l.event_type} (${l.actor}) ${JSON.stringify(l.detail_json)}`)
+        .join('\n');
+    }
+
+    function connectSSE() {
+      const logBox = document.getElementById('sse-log');
+      const badge = document.getElementById('sse-status');
+      const es = new EventSource('/api/live-stream');
+      es.onopen = () => { badge.textContent = 'live'; };
+      es.onerror = () => { badge.textContent = 'reconnecting'; };
+      es.onmessage = (e) => {
+        logBox.textContent = `${e.data}\n` + logBox.textContent;
+      };
+    }
+
+    refreshStatus();
+    loadTraps();
+    loadApprovals();
+    loadAuditLogs();
+    connectSSE();
+  </script>
+</body>
+</html>

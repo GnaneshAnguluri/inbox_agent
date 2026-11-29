@@ -85,7 +85,7 @@ def test_evaluation_metrics_on_labelled_fixtures(tmp_path):
             email={"id": "f1", "sender": "a@example.com", "subject": "Sync", "body_text": "Meet 2026-12-01 11:00"},
             expected_category="meeting_request",
             expected_action_required=True,
-            expected_tools=["create_event"],
+            expected_tools=["create_event", "send_email", "create_follow_up_task"],
             expected_meeting_start="2026-12-01T11:00:00+05:30",
         ),
         LabelledEmailFixture(

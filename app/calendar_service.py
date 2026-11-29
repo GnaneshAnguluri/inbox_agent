@@ -1,4 +1,5 @@
 from datetime import datetime
+from functools import lru_cache
 from typing import Any
 from zoneinfo import ZoneInfo
 from googleapiclient.discovery import build
@@ -15,6 +16,11 @@ class CalendarServiceError(RuntimeError):
     """Raised when a Google Calendar API operation fails."""
 
 
+@lru_cache(maxsize=32)
+def get_zoneinfo(timezone_name: str) -> ZoneInfo:
+    return ZoneInfo(timezone_name)
+
+
 def _build_calendar_service(credentials=None):
     creds = credentials or get_credentials()
     return build("calendar", "v3", credentials=creds, cache_discovery=False)
@@ -22,7 +28,7 @@ def _build_calendar_service(credentials=None):
 
 def _ensure_timezone_aware(dt: datetime, timezone_name: str | None = None) -> datetime:
     tz_name = timezone_name or get_settings().timezone
-    tz = ZoneInfo(tz_name)
+    tz = get_zoneinfo(tz_name)
     if dt.tzinfo is None:
         return dt.replace(tzinfo=tz)
     return dt.astimezone(tz)
@@ -99,23 +105,29 @@ def check_availability(
 
     tz_name = timezone_name or get_settings().timezone
     svc = service or _build_calendar_service()
+    items: list[dict[str, Any]] = []
+    page_token: str | None = None
     try:
-        resp = (
-            svc.events()
-            .list(
-                calendarId="primary",
-                timeMin=start_aware.isoformat(),
-                timeMax=end_aware.isoformat(),
-                singleEvents=True,
-                orderBy="startTime",
-            )
-            .execute()
-        )
+        while True:
+            kwargs: dict[str, Any] = {
+                "calendarId": "primary",
+                "timeMin": start_aware.isoformat(),
+                "timeMax": end_aware.isoformat(),
+                "singleEvents": True,
+                "orderBy": "startTime",
+            }
+            if page_token:
+                kwargs["pageToken"] = page_token
+            resp = svc.events().list(**kwargs).execute(num_retries=3)
+            items.extend(resp.get("items", []))
+            page_token = resp.get("nextPageToken")
+            if not page_token or not isinstance(page_token, str):
+                break
     except HttpError as exc:
         _handle_http_error(exc, "check_availability")
 
     busy_periods = []
-    for item in resp.get("items", []):
+    for item in items:
         if item.get("status") == "cancelled" or item.get("transparency") == "transparent":
             continue
         ev_start = item.get("start", {}).get("dateTime") or item.get("start", {}).get("date", "")

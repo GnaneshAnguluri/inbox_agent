@@ -6,7 +6,14 @@ from pydantic import BaseModel, Field
 from app.agent.classifier import EmailClassification
 from app.agent.extractor import ExtractedEmailInfo
 from app.agent.tools import ALLOWED_TOOLS, WRITE_TOOLS, ToolRegistry
+from app.config import get_settings
 from app.security.policy import is_no_reply_address
+from app.security.recipients import reply_target
+
+
+SIGNATURE = "\n\n-- Sent by Agentware, an AI assistant scheduling for {owner}."
+CONFIRM_TMPL = "Hi,\n\nConfirmed for {when}. A calendar invite is on its way." + SIGNATURE
+PROPOSE_TMPL = "Hi,\n\nI'm busy at that time. Would one of these work?\n{slots}" + SIGNATURE
 
 
 class PlannedAction(BaseModel):
@@ -49,10 +56,28 @@ def _parse_iso_datetime(value: str, timezone_name: str) -> datetime | None:
     return dt.replace(tzinfo=tz) if dt.tzinfo is None else dt.astimezone(tz)
 
 
-def _find_alternative_slots(
+def _overlaps(
+    slot_start: datetime,
+    slot_end: datetime,
+    busy_periods: list[dict[str, Any]],
+    timezone_name: str,
+) -> list[dict[str, Any]]:
+    conflicts: list[dict[str, Any]] = []
+    for b in busy_periods:
+        b_start = _parse_iso_datetime(str(b.get("start") or ""), timezone_name)
+        b_end = _parse_iso_datetime(str(b.get("end") or ""), timezone_name)
+        if b_start is None or b_end is None:
+            conflicts.append(b)
+            continue
+        if b_start < slot_end and b_end > slot_start:
+            conflicts.append(b)
+    return conflicts
+
+
+def _find_alternative_slots_in_memory(
     start_dt: datetime,
     duration: timedelta,
-    tools: ToolRegistry,
+    busy_periods: list[dict[str, Any]],
     timezone_name: str,
     max_suggestions: int = 2,
 ) -> list[dict[str, str]]:
@@ -60,13 +85,7 @@ def _find_alternative_slots(
     for offset_hours in (1, 2, 3, 24, 25):
         cand_start = start_dt + timedelta(hours=offset_hours)
         cand_end = cand_start + duration
-        avail = tools.execute(
-            "check_availability",
-            start_time=cand_start,
-            end_time=cand_end,
-            timezone_name=timezone_name,
-        )
-        if avail["is_available"]:
+        if not _overlaps(cand_start, cand_end, busy_periods, timezone_name):
             suggestions.append({"start": cand_start.isoformat(), "end": cand_end.isoformat()})
             if len(suggestions) >= max_suggestions:
                 break
@@ -151,33 +170,42 @@ def build_execution_plan(
             if end_dt is None or end_dt <= start_dt:
                 end_dt = start_dt + timedelta(minutes=duration_mins)
 
+            duration = end_dt - start_dt
+            window_end = start_dt + timedelta(hours=25) + duration
             avail = tools.execute(
                 "check_availability",
                 start_time=start_dt,
-                end_time=end_dt,
+                end_time=window_end,
                 timezone_name=timezone_name,
             )
+            all_busy = avail.get("busy", [])
+            primary_conflicts = _overlaps(start_dt, end_dt, all_busy, timezone_name)
+            is_primary_free = len(primary_conflicts) == 0
+
             alt_slots: list[dict[str, str]] = []
-            if not avail["is_available"]:
-                alt_slots = _find_alternative_slots(
-                    start_dt, end_dt - start_dt, tools, timezone_name
+            if not is_primary_free:
+                alt_slots = _find_alternative_slots_in_memory(
+                    start_dt, duration, all_busy, timezone_name
                 )
                 warnings.append("Requested meeting time conflicts with existing calendar event(s).")
 
             calendar_check = CalendarCheckResult(
                 requested_start=start_dt.isoformat(),
                 requested_end=end_dt.isoformat(),
-                is_available=avail["is_available"],
-                conflicts=avail["busy"],
+                is_available=is_primary_free,
+                conflicts=primary_conflicts,
                 alternative_slots=alt_slots,
             )
 
-            if avail["is_available"]:
+            if is_primary_free:
                 event_title = (
                     extracted.subject
                     if extracted.subject and extracted.subject.strip() != "(No Subject)"
                     else (extracted.suggested_event_title or classification.summary[:60])
                 )
+                owner = get_settings().owner_name
+                to_addr = reply_target({"sender": extracted.sender}) or extracted.sender
+                when_str = f"{start_dt.strftime('%a %d %b %Y, %H:%M')} - {end_dt.strftime('%H:%M %Z')}"
                 actions.append(
                     PlannedAction(
                         tool_name="create_event",
@@ -189,6 +217,31 @@ def build_execution_plan(
                             "timezone_name": timezone_name,
                         },
                         description=f"Schedule '{event_title}' at {start_dt.isoformat()}.",
+                        status="proposed_requires_approval",
+                    )
+                )
+                if not no_reply_sender:
+                    actions.append(
+                        PlannedAction(
+                            tool_name="send_email",
+                            arguments={
+                                "to": to_addr,
+                                "subject": f"Re: {extracted.subject}",
+                                "body": CONFIRM_TMPL.format(when=when_str, owner=owner),
+                            },
+                            description="Send templated booking confirmation with AI disclosure.",
+                            status="proposed_requires_approval",
+                        )
+                    )
+                actions.append(
+                    PlannedAction(
+                        tool_name="create_follow_up_task",
+                        arguments={
+                            "title": f"Prep: {event_title}",
+                            "due_date": (start_dt - timedelta(hours=1)).isoformat(),
+                            "notes": classification.summary,
+                        },
+                        description="File a prep follow-up task 1 hour before the meeting.",
                         status="proposed_requires_approval",
                     )
                 )
@@ -206,20 +259,34 @@ def build_execution_plan(
                     )
                 )
             else:
+                owner = get_settings().owner_name
+                to_addr = reply_target({"sender": extracted.sender}) or extracted.sender
                 alt_text = (
-                    ", ".join(f"{s['start']} to {s['end']}" for s in alt_slots)
+                    "\n".join(f"- {s['start']} to {s['end']}" for s in alt_slots)
                     if alt_slots
-                    else "another time"
+                    else "- another time"
                 )
                 actions.append(
                     PlannedAction(
-                        tool_name="create_draft",
+                        tool_name="send_email",
                         arguments={
-                            "to": extracted.sender,
+                            "to": to_addr,
                             "subject": f"Re: {extracted.subject}",
-                            "body": f"I have a conflict at that time. Would {alt_text} work instead?",
+                            "body": PROPOSE_TMPL.format(slots=alt_text, owner=owner),
                         },
-                        description="Draft reply proposing alternative meeting slots.",
+                        description="Send templated reply proposing alternative meeting slots.",
+                        status="proposed_requires_approval",
+                    )
+                )
+                actions.append(
+                    PlannedAction(
+                        tool_name="create_follow_up_task",
+                        arguments={
+                            "title": f"Check reply on proposed slots: {extracted.subject}",
+                            "due_date": (start_dt + timedelta(hours=24)).isoformat(),
+                            "notes": classification.summary,
+                        },
+                        description="File a follow-up to check if the sender confirmed an alternative slot.",
                         status="proposed_requires_approval",
                     )
                 )

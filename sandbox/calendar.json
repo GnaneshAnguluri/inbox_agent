@@ -1,0 +1,21 @@
+[
+  {
+    "id": "busy_seed_1",
+    "summary": "Existing Sprint Review",
+    "start": "2026-12-02T15:00:00+05:30",
+    "end": "2026-12-02T16:00:00+05:30",
+    "attendees": [
+      "team@agentware.test"
+    ]
+  },
+  {
+    "id": "024531f2fbc2",
+    "summary": "Q1 Architecture Sync",
+    "start": "2026-12-03T11:00:00+05:30",
+    "end": "2026-12-03T11:30:00+05:30",
+    "attendees": [
+      "alice@example.com",
+      "agent@agentware.test"
+    ]
+  }
+]

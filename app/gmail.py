@@ -26,24 +26,73 @@ def _decode_base64url(data: str) -> str:
     return base64.urlsafe_b64decode(padded.encode("utf-8")).decode("utf-8", errors="replace")
 
 
-def _extract_body(payload: dict[str, Any]) -> tuple[str, str]:
-    """Extract (plain_text, html) bodies from a Gmail message payload."""
+SUPPORTED_MEDIA_PREFIXES = ("image/", "video/")
+SUPPORTED_MEDIA_TYPES = {"application/pdf"}
+MAX_MEDIA_ATTACHMENTS = 3
+MAX_MEDIA_BYTES = 5 * 1024 * 1024
+
+
+def _is_supported_media(mime_type: str) -> bool:
+    mt = (mime_type or "").lower()
+    return mt.startswith(SUPPORTED_MEDIA_PREFIXES) or mt in SUPPORTED_MEDIA_TYPES
+
+
+def _extract_body(
+    payload: dict[str, Any], message_id: str = "", svc=None
+) -> tuple[str, str, list[str], list[dict[str, Any]], list[str]]:
+    """Extract (plain_text, html, ics_attachments, media_attachments, audio_attachments)."""
     plain_parts: list[str] = []
     html_parts: list[str] = []
+    ics_parts: list[str] = []
+    media_parts: list[dict[str, Any]] = []
+    audio_parts: list[str] = []
 
     def _walk(part: dict[str, Any]) -> None:
         mime_type = part.get("mimeType", "")
-        body_data = part.get("body", {}).get("data", "")
+        filename = (part.get("filename") or "").strip()
+        body = part.get("body", {})
+        body_data = body.get("data", "")
+        att_id = body.get("attachmentId", "")
+
         if mime_type == "text/plain" and body_data:
             plain_parts.append(_decode_base64url(body_data))
         elif mime_type == "text/html" and body_data:
             html_parts.append(_decode_base64url(body_data))
+        elif (mime_type == "text/calendar" or filename.lower().endswith(".ics")) and body_data:
+            ics_parts.append(_decode_base64url(body_data))
+        elif (mime_type or "").lower().startswith("audio/"):
+            audio_parts.append(f"{filename or 'voice_message'} ({mime_type.lower()})")
+        elif _is_supported_media(mime_type) and len(media_parts) < MAX_MEDIA_ATTACHMENTS:
+            raw_b64 = body_data
+            if not raw_b64 and att_id and svc is not None and message_id:
+                try:
+                    att = (
+                        svc.users()
+                        .messages()
+                        .attachments()
+                        .get(userId="me", messageId=message_id, id=att_id)
+                        .execute()
+                    )
+                    raw_b64 = att.get("data", "")
+                except HttpError:
+                    raw_b64 = ""
+            if raw_b64:
+                padded = raw_b64 + "=" * (-len(raw_b64) % 4)
+                raw_bytes = base64.urlsafe_b64decode(padded.encode("utf-8"))
+                if len(raw_bytes) <= MAX_MEDIA_BYTES:
+                    media_parts.append(
+                        {
+                            "filename": filename or "attachment",
+                            "mime_type": mime_type.lower(),
+                            "data": raw_bytes,
+                        }
+                    )
 
         for sub in part.get("parts", []) or []:
             _walk(sub)
 
     _walk(payload)
-    return "\n".join(plain_parts).strip(), "\n".join(html_parts).strip()
+    return "\n".join(plain_parts).strip(), "\n".join(html_parts).strip(), ics_parts, media_parts, audio_parts
 
 
 def _parse_headers(headers: list[dict[str, str]]) -> dict[str, str]:
@@ -51,8 +100,11 @@ def _parse_headers(headers: list[dict[str, str]]) -> dict[str, str]:
     return {
         "subject": lookup.get("subject") or "(No Subject)",
         "sender": lookup.get("from") or "(Unknown Sender)",
+        "reply_to": lookup.get("reply-to") or "",
         "to": lookup.get("to") or "",
+        "cc": lookup.get("cc") or "",
         "date": lookup.get("date") or "",
+        "list_unsubscribe": lookup.get("list-unsubscribe") or "",
     }
 
 
@@ -101,18 +153,26 @@ def get_email(message_id: str, service=None) -> dict[str, Any]:
 
     payload = msg.get("payload", {})
     headers = _parse_headers(payload.get("headers", []))
-    plain_body, html_body = _extract_body(payload)
+    plain_body, html_body, ics_parts, media_parts, audio_parts = _extract_body(
+        payload, message_id=message_id, svc=svc
+    )
 
     return {
         "id": msg.get("id", message_id),
         "thread_id": msg.get("threadId", ""),
         "subject": headers["subject"],
         "sender": headers["sender"],
+        "reply_to": headers["reply_to"],
         "to": headers["to"],
+        "cc": headers["cc"],
         "date": headers["date"],
+        "list_unsubscribe": headers["list_unsubscribe"],
         "snippet": msg.get("snippet", ""),
         "body_text": plain_body,
         "body_html": html_body,
+        "ics_attachments": ics_parts,
+        "media_attachments": media_parts,
+        "audio_attachments": audio_parts,
         "labels": msg.get("labelIds", []),
     }
 

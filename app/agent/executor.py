@@ -4,13 +4,17 @@ from typing import Any
 from app.agent.planner import ExecutionPlan
 from app.agent.tools import ToolRegistry
 from app.memory.database import Database
+from app.security import kill_switch
 from app.security.approvals import ApprovalManager
+from app.security.kill_switch import KillSwitchManager
 from app.security.policy import (
+    MAX_SENDS_PER_HOUR,
     PolicyViolationError,
     compute_parameters_hash,
     validate_action_policy,
 )
 from app.utils.logger import get_logger
+from app.utils.tracer import get_tracer
 
 logger = get_logger(__name__)
 
@@ -20,7 +24,7 @@ class ExecutionError(RuntimeError):
 
 
 class ActionExecutor:
-    """Controlled action execution engine with approval, tamper, and idempotency checks."""
+    """Controlled action execution engine with approval, tamper, idempotency, verify & budget checks."""
 
     def __init__(
         self,
@@ -30,6 +34,7 @@ class ActionExecutor:
         self.db = db
         self.approvals = ApprovalManager(db)
         self.tools = tools or ToolRegistry(allow_writes=True)
+        self._sends_count = 0
 
     def enqueue_plan(
         self,
@@ -37,11 +42,27 @@ class ActionExecutor:
         plan: ExecutionPlan,
         allowed_recipients: set[str] | None = None,
     ) -> list[dict[str, Any]]:
-        """Enqueue all valid proposed actions from an ExecutionPlan into pending approvals."""
+        """Enqueue valid proposed actions, and log NEEDS HUMAN tasks for clarification/stops."""
+        tracer = get_tracer()
         enqueued: list[dict[str, Any]] = []
         for idx, action in enumerate(plan.actions):
             if action.tool_name == "ask_user_clarification":
+                question = action.arguments.get("question", action.description)
+                self.db.create_follow_up_task(
+                    source_email_id=source_email_id,
+                    title=f"NEEDS HUMAN: {question}",
+                    due_date=None,
+                    notes=action.description,
+                )
+                self.db.log_audit(
+                    event_type="stopped_needs_human",
+                    actor="planner",
+                    source_email_id=source_email_id,
+                    detail=action.arguments,
+                )
+                tracer.emit("stopped_needs_human", question=question, warnings=plan.warnings)
                 continue
+
             idem_key = f"{source_email_id}:{idx}:{action.tool_name}"
             record = self.approvals.enqueue_action(
                 source_email_id=source_email_id,
@@ -51,6 +72,13 @@ class ActionExecutor:
                 idempotency_key=idem_key,
                 allowed_recipients=allowed_recipients,
             )
+            tracer.emit(
+                "policy_decision",
+                action=action.tool_name,
+                decision="require_approval",
+                rule=f"risk={record['risk_level']}",
+                reason=action.description,
+            )
             enqueued.append(record)
         return enqueued
 
@@ -58,14 +86,18 @@ class ActionExecutor:
         self,
         action_id: str,
         allowed_recipients: set[str] | None = None,
+        dry_run: bool = False,
     ) -> dict[str, Any]:
-        """Execute an approved action after verifying approval, hash, idempotency, and policy."""
+        """Execute an approved action after verifying kill switch, approval, hash, idempotency, and policy."""
+        KillSwitchManager(self.db).assert_clear()
+        tracer = get_tracer()
+
         record = self.approvals.get_action(action_id)
         if not record:
             raise ExecutionError(f"Action '{action_id}' not found.")
 
         status = record["approval_status"]
-        if status == "executed":
+        if status in ("executed", "dry_run"):
             self.db.log_audit(
                 event_type="duplicate_execution_prevented",
                 actor="executor",
@@ -88,14 +120,23 @@ class ActionExecutor:
                 source_email_id=record["source_email_id"],
                 detail={"approval_status": status},
             )
+            tracer.emit("policy_decision", action=record["action_type"], decision="deny", reason=f"status={status}")
             raise PolicyViolationError(
                 f"Action '{action_id}' cannot execute because status is '{status}'."
             )
 
         action_type = record["action_type"]
         parameters = record["parameters"]
+        effective_allowed = (
+            allowed_recipients
+            if allowed_recipients is not None
+            else (
+                set(record["allowed_recipients"])
+                if record.get("allowed_recipients") is not None
+                else None
+            )
+        )
 
-        # Verify parameters were not tampered with after approval
         current_hash = compute_parameters_hash(action_type, parameters)
         if current_hash != record["parameters_hash"]:
             self.db.log_audit(
@@ -105,13 +146,13 @@ class ActionExecutor:
                 source_email_id=record["source_email_id"],
                 detail={"expected_hash": record["parameters_hash"], "actual_hash": current_hash},
             )
+            tracer.emit("policy_decision", action=action_type, decision="deny", reason="parameter tampering")
             raise PolicyViolationError(
                 f"Parameter tampering detected for action '{action_id}'; execution blocked."
             )
 
-        # Re-validate backend security policy
         try:
-            validate_action_policy(action_type, parameters, allowed_recipients=allowed_recipients)
+            validate_action_policy(action_type, parameters, allowed_recipients=effective_allowed)
         except PolicyViolationError as exc:
             self.db.log_audit(
                 event_type="policy_violation_blocked",
@@ -120,8 +161,32 @@ class ActionExecutor:
                 source_email_id=record["source_email_id"],
                 detail={"error": str(exc)},
             )
+            tracer.emit("policy_decision", action=action_type, decision="deny", reason=str(exc))
             raise
 
+        if action_type == "send_email":
+            self._sends_count += 1
+            if self._sends_count > MAX_SENDS_PER_HOUR:
+                KillSwitchManager(self.db).engage(
+                    reason="budget exceeded (MAX_SENDS_PER_HOUR)", actor="budget_breaker"
+                )
+                raise PolicyViolationError("Budget breaker engaged: MAX_SENDS_PER_HOUR exceeded.")
+
+        if dry_run:
+            sim_result = {"status": "dry_run", "action_type": action_type, "parameters": parameters}
+            self.db.update_action_approval_status(
+                action_id, "dry_run", result=sim_result, expected_status="approved"
+            )
+            self.db.log_audit(
+                event_type="dry_run_simulated",
+                actor="executor",
+                action_id=action_id,
+                source_email_id=record["source_email_id"],
+                detail={"action_type": action_type},
+            )
+            return {"action_id": action_id, "status": "dry_run", "idempotent": False, "result": sim_result}
+
+        kill_switch.check("executor")
         try:
             result = self._dispatch(record["source_email_id"], action_type, parameters)
         except Exception as exc:
@@ -135,16 +200,60 @@ class ActionExecutor:
             )
             raise ExecutionError(f"Execution failed for '{action_id}': {exc}") from exc
 
-        self.db.update_action_approval_status(action_id, "executed", result=result)
+        verified = self._verify(action_type, parameters, result)
+        tracer.emit("verify", action=action_type, passed=verified)
+        if not verified:
+            self.db.log_audit(
+                event_type="verification_failed",
+                actor="executor",
+                action_id=action_id,
+                source_email_id=record["source_email_id"],
+                detail={"action_type": action_type},
+            )
+            self.db.create_follow_up_task(
+                source_email_id=record["source_email_id"],
+                title=f"NEEDS HUMAN: Verify {action_type}",
+                notes="Post-execution verification did not confirm expected state.",
+            )
+
+        updated = self.db.update_action_approval_status(
+            action_id, "executed", result=result, expected_status="approved"
+        )
+        if not updated:
+            raise PolicyViolationError(f"Concurrent state change during execution of '{action_id}'.")
         self.db.log_audit(
             event_type="action_executed",
             actor="executor",
             action_id=action_id,
             source_email_id=record["source_email_id"],
-            detail={"action_type": action_type},
+            detail={"action_type": action_type, "verified": verified},
         )
         logger.info("Executed approved action_id=%s action_type=%s", action_id, action_type)
-        return {"action_id": action_id, "status": "executed", "idempotent": False, "result": result}
+        return {
+            "action_id": action_id,
+            "status": "executed",
+            "idempotent": False,
+            "verified": verified,
+            "result": result,
+        }
+
+    def _verify(self, action_type: str, parameters: dict[str, Any], result: dict[str, Any]) -> bool:
+        try:
+            if action_type == "create_event":
+                start = datetime.fromisoformat(parameters["start_time"])
+                end = datetime.fromisoformat(parameters["end_time"])
+                avail = self.tools.execute(
+                    "check_availability",
+                    start_time=start,
+                    end_time=end,
+                    timezone_name=parameters.get("timezone_name"),
+                )
+                return not avail["is_available"]
+            if action_type in ("send_email", "create_draft"):
+                return bool(result and result.get("id"))
+        except Exception:
+            return False
+        return True
 
     def execute_batch(
         self,
