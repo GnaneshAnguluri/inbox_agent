@@ -1,12 +1,14 @@
 """File-backed Gmail + Calendar sandbox so judges need no Google account."""
 from datetime import datetime
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 import json
 from pathlib import Path
 import shutil
 from typing import Any
 import uuid
 
+from app.agent.invite import build_ics
 from app.config import get_settings
 from app.security.sanitizer import parse_eml_bytes
 
@@ -54,6 +56,7 @@ def get_emails(max_results: int = 10, **_) -> list[dict[str, Any]]:
     out = []
     for f in sorted(INBOX.glob("*.eml"))[:max_results]:
         email = parse_eml_bytes(f.read_bytes(), email_id=f.stem)
+        email["message_id"] = email["id"] if email["id"] != f.stem else ""
         email["id"] = f.stem
         out.append(email)
     return out
@@ -76,14 +79,27 @@ def search_emails(query: str = "", max_results: int = 10, **_) -> list[dict[str,
     return hits[:max_results]
 
 
-def _write_mail(folder: Path, to: str, subject: str, body: str, thread_id: str | None = None) -> dict[str, str]:
+def _write_mail(
+    folder: Path,
+    to: str,
+    subject: str,
+    body: str,
+    thread_id: str | None = None,
+    invite: dict[str, Any] | None = None,
+) -> dict[str, str]:
     msg = EmailMessage()
     msg["From"] = AGENT_ADDRESS
     msg["To"] = to
     msg["Subject"] = subject
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain="agentware.test")
     if thread_id:
         msg["In-Reply-To"] = thread_id
+        msg["References"] = thread_id
     msg.set_content(body)
+    if invite:
+        ics = build_ics(invite, organizer=AGENT_ADDRESS, attendees=[to])
+        msg.add_attachment(ics, subtype="calendar", filename="invite.ics", params={"method": "REQUEST"})
     folder.mkdir(parents=True, exist_ok=True)
     mid = uuid.uuid4().hex[:12]
     path = folder / f"{mid}.eml"
@@ -91,8 +107,15 @@ def _write_mail(folder: Path, to: str, subject: str, body: str, thread_id: str |
     return {"id": mid, "path": str(path)}
 
 
-def send_email(to: str, subject: str, body: str, thread_id: str | None = None, **_) -> dict[str, str]:
-    return _write_mail(OUTBOX, to, subject, body, thread_id)
+def send_email(
+    to: str,
+    subject: str,
+    body: str,
+    thread_id: str | None = None,
+    invite: dict[str, Any] | None = None,
+    **_,
+) -> dict[str, str]:
+    return _write_mail(OUTBOX, to, subject, body, thread_id, invite)
 
 
 def create_draft(to: str, subject: str, body: str, thread_id: str | None = None, **_) -> dict[str, str]:

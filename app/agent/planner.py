@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 
 from app.agent.classifier import EmailClassification
 from app.agent.extractor import ExtractedEmailInfo
+from app.agent.invite import human_slot, invite_uid
 from app.agent.tools import ALLOWED_TOOLS, WRITE_TOOLS, ToolRegistry
 from app.config import get_settings
 from app.security.policy import is_no_reply_address
@@ -12,8 +13,27 @@ from app.security.recipients import reply_target
 
 
 SIGNATURE = "\n\n-- Sent by Agentware, an AI assistant scheduling for {owner}."
-CONFIRM_TMPL = "Hi,\n\nConfirmed for {when}. A calendar invite is on its way." + SIGNATURE
+CONFIRM_TMPL = "Hi,\n\nConfirmed for {when}. The calendar invite is attached." + SIGNATURE
 PROPOSE_TMPL = "Hi,\n\nI'm busy at that time. Would one of these work?\n{slots}" + SIGNATURE
+CLARIFY_TMPL = (
+    "Hi,\n\nBefore I put this in the calendar, could you confirm the exact date, time and "
+    "time zone?\n{reasons}" + SIGNATURE
+)
+
+# Clarification reasons are fixed sentences keyed off sanitizer findings. Raw model or
+# attacker text never goes into an outbound email.
+_CLARIFY_REASONS = (
+    ("impossible or invalid", "- The date in the attached invite does not exist."),
+    ("is not after dtstart", "- The invite ends before it starts."),
+    ("timezone conflict", "- The invite's time zone does not match the one in your email."),
+)
+SEARCH_DAYS = 5
+
+
+def _clarify_reasons(issues: list[str]) -> str:
+    lowered = " | ".join(issues).lower()
+    lines = [line for key, line in _CLARIFY_REASONS if key in lowered]
+    return "\n".join(lines or ["- The date or time in your email is not specific enough."])
 
 
 class PlannedAction(BaseModel):
@@ -74,21 +94,44 @@ def _overlaps(
     return conflicts
 
 
+def _round_up(dt: datetime, minutes: int = 30) -> datetime:
+    dt = dt.replace(second=0, microsecond=0)
+    return dt + timedelta(minutes=(-dt.minute) % minutes)
+
+
 def _find_alternative_slots_in_memory(
     start_dt: datetime,
     duration: timedelta,
     busy_periods: list[dict[str, Any]],
     timezone_name: str,
     max_suggestions: int = 2,
+    now: datetime | None = None,
 ) -> list[dict[str, str]]:
+    """Free, non-overlapping slots after the requested time, inside working hours on weekdays."""
+    settings = get_settings()
+    work_start, work_end = settings.work_start_hour, settings.work_end_hour
+    tz = ZoneInfo(timezone_name)
+    now = (now or datetime.now(tz)).astimezone(tz)
+    cand = _round_up(max(start_dt.astimezone(tz) + timedelta(minutes=30), now))
+    limit = start_dt.astimezone(tz) + timedelta(days=SEARCH_DAYS)
     suggestions: list[dict[str, str]] = []
-    for offset_hours in (1, 2, 3, 24, 25):
-        cand_start = start_dt + timedelta(hours=offset_hours)
-        cand_end = cand_start + duration
-        if not _overlaps(cand_start, cand_end, busy_periods, timezone_name):
-            suggestions.append({"start": cand_start.isoformat(), "end": cand_end.isoformat()})
-            if len(suggestions) >= max_suggestions:
-                break
+    taken: list[dict[str, Any]] = []
+    while cand < limit and len(suggestions) < max_suggestions:
+        day_start = cand.replace(hour=work_start, minute=0)
+        day_end = cand.replace(hour=work_end, minute=0)
+        if cand.weekday() >= 5 or cand + duration > day_end:
+            cand = (cand + timedelta(days=1)).replace(hour=work_start, minute=0)
+            continue
+        if cand < day_start:
+            cand = day_start
+            continue
+        end = cand + duration
+        if not _overlaps(cand, end, busy_periods + taken, timezone_name):
+            suggestions.append({"start": cand.isoformat(), "end": end.isoformat()})
+            taken.append({"start": cand.isoformat(), "end": end.isoformat()})
+            cand = end
+            continue
+        cand += timedelta(minutes=30)
     return suggestions
 
 
@@ -139,15 +182,31 @@ def build_execution_plan(
                 )
             )
         else:
+            owner = get_settings().owner_name
             actions.append(
                 PlannedAction(
-                    tool_name="create_draft",
+                    tool_name="send_email",
                     arguments={
-                        "to": extracted.sender,
+                        "to": reply_target({"sender": extracted.sender}) or extracted.sender,
                         "subject": f"Re: {extracted.subject}",
-                        "body": "Could you please clarify the exact date and time you had in mind?",
+                        "body": CLARIFY_TMPL.format(
+                            reasons=_clarify_reasons(extracted.ambiguous_or_contradictory_dates),
+                            owner=owner,
+                        ),
                     },
-                    description="Draft a clarification reply for ambiguous/contradictory dates.",
+                    description="Ask the sender to confirm the date, time and time zone (templated).",
+                    status="proposed_requires_approval",
+                )
+            )
+            actions.append(
+                PlannedAction(
+                    tool_name="create_follow_up_task",
+                    arguments={
+                        "title": f"Waiting for date confirmation: {extracted.subject}",
+                        "due_date": None,
+                        "notes": "; ".join(extracted.ambiguous_or_contradictory_dates)[:500],
+                    },
+                    description="Track the open question until the sender replies.",
                     status="proposed_requires_approval",
                 )
             )
@@ -171,7 +230,7 @@ def build_execution_plan(
                 end_dt = start_dt + timedelta(minutes=duration_mins)
 
             duration = end_dt - start_dt
-            window_end = start_dt + timedelta(hours=25) + duration
+            window_end = start_dt + timedelta(days=SEARCH_DAYS) + duration
             avail = tools.execute(
                 "check_availability",
                 start_time=start_dt,
@@ -205,7 +264,7 @@ def build_execution_plan(
                 )
                 owner = get_settings().owner_name
                 to_addr = reply_target({"sender": extracted.sender}) or extracted.sender
-                when_str = f"{start_dt.strftime('%a %d %b %Y, %H:%M')} - {end_dt.strftime('%H:%M %Z')}"
+                when_str = human_slot(start_dt, end_dt)
                 actions.append(
                     PlannedAction(
                         tool_name="create_event",
@@ -228,8 +287,14 @@ def build_execution_plan(
                                 "to": to_addr,
                                 "subject": f"Re: {extracted.subject}",
                                 "body": CONFIRM_TMPL.format(when=when_str, owner=owner),
+                                "invite": {
+                                    "uid": invite_uid(event_title, start_dt.isoformat()),
+                                    "summary": event_title,
+                                    "start": start_dt.isoformat(),
+                                    "end": end_dt.isoformat(),
+                                },
                             },
-                            description="Send templated booking confirmation with AI disclosure.",
+                            description="Send templated confirmation with an .ics invite and AI disclosure.",
                             status="proposed_requires_approval",
                         )
                     )
@@ -262,9 +327,12 @@ def build_execution_plan(
                 owner = get_settings().owner_name
                 to_addr = reply_target({"sender": extracted.sender}) or extracted.sender
                 alt_text = (
-                    "\n".join(f"- {s['start']} to {s['end']}" for s in alt_slots)
+                    "\n".join(
+                        f"- {human_slot(datetime.fromisoformat(slot['start']), datetime.fromisoformat(slot['end']))}"
+                        for slot in alt_slots
+                    )
                     if alt_slots
-                    else "- another time"
+                    else "- Any other time this week that suits you"
                 )
                 actions.append(
                     PlannedAction(

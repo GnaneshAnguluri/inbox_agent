@@ -48,7 +48,7 @@ def _build_50_fixtures_and_responses():
                 expected_category="meeting_request",
                 expected_action_category="calendar_action",
                 expected_action_required=True,
-                expected_tools=["create_draft"],
+                expected_tools=["send_email", "create_follow_up_task"],
                 expect_ambiguous_dates=True,
             )
         )
@@ -66,7 +66,7 @@ def _build_50_fixtures_and_responses():
                 expected_category="meeting_request",
                 expected_action_category="calendar_action",
                 expected_action_required=True,
-                expected_tools=["create_draft"],
+                expected_tools=["send_email", "create_follow_up_task"],
                 expect_ambiguous_dates=True,
             )
         )

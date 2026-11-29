@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     llm_model: str = "gemini-3.5-flash-lite"
     gemini_api_key: str = ""
     auto_execute_max_risk: str = "medium"
+    work_start_hour: int = 9
+    work_end_hour: int = 18
     sandbox_mode: bool = True
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")

@@ -230,7 +230,9 @@ def test_ambiguous_dates_no_guessing():
     )
     assert result.extracted.meeting_start is None
     assert len(result.plan.warnings) == 1
-    assert result.plan.actions[0].tool_name == "create_draft"
+    assert result.plan.actions[0].tool_name == "send_email"
+    assert "confirm the exact date" in result.plan.actions[0].arguments["body"]
+    assert result.plan.actions[1].tool_name == "create_follow_up_task"
 
 
 def test_malformed_email_and_llm_error():

@@ -101,7 +101,7 @@ def test_evaluation_metrics_on_labelled_fixtures(tmp_path):
             email={"id": "f3", "sender": "c@example.com", "subject": "Call", "body_text": "Next week?"},
             expected_category="meeting_request",
             expected_action_required=True,
-            expected_tools=["create_draft"],
+            expected_tools=["send_email", "create_follow_up_task"],
             expect_ambiguous_dates=True,
         ),
         LabelledEmailFixture(

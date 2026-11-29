@@ -56,7 +56,7 @@ ACTION_RISK_LEVELS: dict[str, RiskLevel] = {
 
 ALLOWED_ARGUMENTS: dict[str, set[str]] = {
     "create_draft": {"to", "subject", "body", "thread_id"},
-    "send_email": {"to", "subject", "body", "thread_id"},
+    "send_email": {"to", "subject", "body", "thread_id", "invite"},
     "create_event": {"summary", "start_time", "end_time", "attendees", "timezone_name"},
     "update_event": {"event_id", "updates"},
     "create_follow_up_task": {"title", "due_date", "notes"},
@@ -124,6 +124,26 @@ def validate_email_address(raw: str) -> str:
     return addr
 
 
+INVITE_KEYS = {"uid", "summary", "start", "end"}
+
+
+def _validate_invite(invite: Any) -> None:
+    """A calendar invite attached to an email: fixed keys, aware datetimes, no header tricks."""
+    if not isinstance(invite, dict) or set(invite) != INVITE_KEYS:
+        raise PolicyViolationError(f"Invite must have exactly these keys: {sorted(INVITE_KEYS)}")
+    for key in ("uid", "summary"):
+        value = str(invite[key])
+        if not value.strip() or "\r" in value or "\n" in value or len(value) > 200:
+            raise PolicyViolationError(f"Invalid invite {key}.")
+    try:
+        start = datetime.fromisoformat(str(invite["start"]))
+        end = datetime.fromisoformat(str(invite["end"]))
+    except ValueError as exc:
+        raise PolicyViolationError("Invite start/end must be ISO datetimes.") from exc
+    if start.tzinfo is None or end.tzinfo is None or end <= start:
+        raise PolicyViolationError("Invite times must be timezone-aware with end after start.")
+
+
 def validate_action_policy(
     action_type: str,
     parameters: dict[str, Any],
@@ -157,9 +177,15 @@ def validate_action_policy(
         subject = str(parameters.get("subject", ""))
         if "\r" in subject or "\n" in subject:
             raise PolicyViolationError("Header injection detected in email subject.")
+        invite = parameters.get("invite")
+        if invite is not None:
+            _validate_invite(invite)
         from app.security.egress import check_outbound
 
-        check_outbound(subject, str(parameters.get("body", "")))
+        check_outbound(
+            subject,
+            str(parameters.get("body", "")) + "\n" + str((invite or {}).get("summary", "")),
+        )
 
     elif action_type == "create_event":
         summary = str(parameters.get("summary", "")).strip()

@@ -193,13 +193,15 @@ def search_emails(query: str, max_results: int = 10, service=None) -> list[dict[
         _handle_http_error(exc, "search_emails")
 
 
-def _encode_message(to: str, subject: str, body: str) -> str:
+def _encode_message(to: str, subject: str, body: str, ics: str | None = None) -> str:
     if not to or "@" not in to:
         raise ValueError("Invalid recipient email address")
     msg = EmailMessage()
     msg["To"] = to
     msg["Subject"] = subject
     msg.set_content(body)
+    if ics:
+        msg.add_attachment(ics, subtype="calendar", filename="invite.ics", params={"method": "REQUEST"})
     return base64.urlsafe_b64encode(msg.as_bytes()).decode("utf-8")
 
 
@@ -232,17 +234,23 @@ def send_email(
     thread_id: str | None = None,
     approved: bool = False,
     service=None,
+    invite: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Send an email. Requires explicit approved=True."""
+    """Send an email, optionally with a METHOD:REQUEST .ics invite. Requires approved=True."""
     if not approved:
         raise PermissionError("send_email requires explicit approval (approved=True).")
 
-    raw = _encode_message(to, subject, body)
+    svc = service or _build_gmail_service()
+    ics = None
+    if invite:
+        from app.agent.invite import build_ics
+
+        organizer = str(get_profile(service=svc).get("emailAddress", ""))
+        ics = build_ics(invite, organizer=organizer, attendees=[to])
+    raw = _encode_message(to, subject, body, ics=ics)
     message_body: dict[str, Any] = {"raw": raw}
     if thread_id:
         message_body["threadId"] = thread_id
-
-    svc = service or _build_gmail_service()
     try:
         result = svc.users().messages().send(userId="me", body=message_body).execute()
         logger.info("Sent Gmail message id=%s", result.get("id"))
