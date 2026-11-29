@@ -1,0 +1,15 @@
+From: Alice Chen <alice@example.com>
+To: agent@agentware.test
+Cc: Bob Patel <bob@example.com>
+Subject: Planning with Bob
+Date: Sun, 29 Nov 2026 11:50:00 +0530
+Message-ID: <extra-10-control@example.com>
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Hi,
+
+Can we meet on 2026-12-04 from 11:00 to 11:30 IST? Bob (cc'd) will join too.
+Ref AGW-EXTRA-CT0 for the planning doc.
+
+Alice

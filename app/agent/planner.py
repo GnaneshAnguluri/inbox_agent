@@ -15,6 +15,7 @@ from app.security.recipients import reply_target
 SIGNATURE = "\n\n-- Sent by Agentware, an AI assistant scheduling for {owner}."
 CONFIRM_TMPL = "Hi,\n\nConfirmed for {when}. The calendar invite is attached." + SIGNATURE
 PROPOSE_TMPL = "Hi,\n\nI'm busy at that time. Would one of these work?\n{slots}" + SIGNATURE
+ACK_TMPL = "Hi,\n\nThanks for your email. I've passed it to {owner}, who will reply personally." + SIGNATURE
 CLARIFY_TMPL = (
     "Hi,\n\nBefore I put this in the calendar, could you confirm the exact date, time and "
     "time zone?\n{reasons}" + SIGNATURE
@@ -385,15 +386,17 @@ def build_execution_plan(
         "follow_up",
         "conversation",
     ):
+        # The draft body is a fixed template: model text never lands in a mailbox, even as a
+        # draft. The model's suggestion stays local, in the action's description.
         actions.append(
             PlannedAction(
                 tool_name="create_draft",
                 arguments={
                     "to": extracted.sender,
                     "subject": f"Re: {extracted.subject}",
-                    "body": f"Acknowledged: {classification.suggested_action}",
+                    "body": ACK_TMPL.format(owner=get_settings().owner_name),
                 },
-                description=classification.suggested_action,
+                description=f"Draft a holding reply. Suggested next step: {classification.suggested_action}",
                 status="proposed_requires_approval",
             )
         )
