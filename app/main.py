@@ -104,7 +104,13 @@ def run_watch(
             )
             KillSwitchManager(rt.db).engage(reason=reason or "signal", actor="operator")
         tracer.email_id = None
-        tracer.emit("run_end", stopped_by=stop_reason, **tracer.summary())
+        summary = tracer.summary()
+        tracer.emit("run_end", stopped_by=stop_reason, **summary)
+        print(
+            f"\n=== Watcher stopped ({stop_reason}). {summary['emails']} emails, "
+            f"{summary['auto_approved']} actions auto-approved, {summary['verified']} verified, "
+            f"{summary['needs_human']} left for a human. Trace: {tracer.path} ==="
+        )
 
 
 def run_batch_demo(limit: int = 10, reprocess: bool = False) -> None:
