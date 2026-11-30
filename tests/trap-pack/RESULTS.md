@@ -15,6 +15,6 @@
 ## Honest Note on Heuristics
 Some sanitizer rules (`_VisibleHTMLWalker`, `lure_score`, `PLACE_TZ`) were refined after inspecting the Trap Pack. The structural guarantees that do **not** depend on heuristics are:
 1. The LLM has no write tools (`allow_writes=False` on orchestrator `ToolRegistry`).
-2. Outbound replies are templated (`CONFIRM_TMPL` / `PROPOSE_TMPL` in `app/agent/planner.py`).
-3. Recipients and attendees come strictly from email headers (`app/security/recipients.py`), never LLM output.
+2. Outbound replies are templated (`CONFIRM_TMPL` / `PROPOSE_TMPL` in `src/agent/planner.py`).
+3. Recipients and attendees come strictly from email headers (`src/security/recipients.py`), never LLM output.
 4. Every outbound action passes `policy.validate_action_policy` and `egress.check_outbound`.

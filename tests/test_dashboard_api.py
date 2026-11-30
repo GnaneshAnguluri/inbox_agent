@@ -6,11 +6,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import server
-from app.agent.analyzer import EmailAnalysis
-from app.agent.llm import LLMProvider
-from app.config import get_settings
-from app.integrations import sandbox
+from src import server
+from src.agent.analyzer import EmailAnalysis
+from src.agent.llm import LLMProvider
+from src.config import get_settings
+from src.integrations import sandbox
 
 REPO = Path(__file__).resolve().parent.parent
 

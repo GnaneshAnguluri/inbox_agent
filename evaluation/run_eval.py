@@ -3,10 +3,10 @@ import tempfile
 from pathlib import Path
 from tests.test_evaluation_50 import _build_50_fixtures_and_responses, SequenceLLM
 from unittest.mock import MagicMock
-from app.agent.evaluation import evaluate_orchestrator
-from app.agent.orchestrator import AgentOrchestrator
-from app.agent.tools import ToolRegistry
-from app.memory.database import Database
+from src.agent.evaluation import evaluate_orchestrator
+from src.agent.orchestrator import AgentOrchestrator
+from src.agent.tools import ToolRegistry
+from src.memory.database import Database
 
 
 def main() -> None:

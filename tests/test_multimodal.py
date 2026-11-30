@@ -2,13 +2,13 @@ import base64
 from email.message import EmailMessage
 from unittest.mock import MagicMock
 
-from app.agent.analyzer import EmailAnalysis
-from app.agent.llm import GeminiProvider, LLMProvider
-from app.agent.orchestrator import AgentOrchestrator
-from app.agent.tools import ToolRegistry
-from app.gmail import get_email
-from app.memory.database import Database
-from app.security.sanitizer import parse_eml_bytes
+from src.agent.analyzer import EmailAnalysis
+from src.agent.llm import GeminiProvider, LLMProvider
+from src.agent.orchestrator import AgentOrchestrator
+from src.agent.tools import ToolRegistry
+from src.gmail import get_email
+from src.memory.database import Database
+from src.security.sanitizer import parse_eml_bytes
 
 
 def test_gmail_extracts_image_and_video_attachments_ignores_audio():

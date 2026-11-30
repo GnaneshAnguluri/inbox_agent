@@ -1,8 +1,8 @@
 """Keep every test away from the real traces/ folder and the real STOP file."""
 import pytest
 
-from app.security import kill_switch
-from app.utils import tracer as tracer_mod
+from src.security import kill_switch
+from src.utils import tracer as tracer_mod
 
 
 @pytest.fixture(autouse=True)

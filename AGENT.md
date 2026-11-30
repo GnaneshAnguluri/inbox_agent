@@ -4,8 +4,8 @@
 Inbox & Calendar
 
 ## Architecture
-- **Trigger:** a new `.eml` in `sandbox/inbox/` (`AGENT_MODE=sandbox`) or Gmail polling (`AGENT_MODE=live`). One runtime (`app/runtime.py:build_runtime`) serves the CLI watcher, the dashboard and the trap runner, so all three run the same code path.
-- **Pipeline per email** (`app/agent/runner.py:handle_email`): `sanitize` -> `analyze` (one LLM call) -> `plan` (deterministic templates) -> `bind_recipients` (headers only) -> `queue` -> `policy_decision` -> `execute` -> `verify`. Any failure cancels the rest of that email's actions and files a `NEEDS HUMAN` task.
+- **Trigger:** a new `.eml` in `sandbox/inbox/` (`AGENT_MODE=sandbox`) or Gmail polling (`AGENT_MODE=live`). One runtime (`src/runtime.py:build_runtime`) serves the CLI watcher, the dashboard and the trap runner, so all three run the same code path.
+- **Pipeline per email** (`src/agent/runner.py:handle_email`): `sanitize` -> `analyze` (one LLM call) -> `plan` (deterministic templates) -> `bind_recipients` (headers only) -> `queue` -> `policy_decision` -> `execute` -> `verify`. Any failure cancels the rest of that email's actions and files a `NEEDS HUMAN` task.
 - **Trace:** every step above is an event in `traces/run-*.jsonl`; the run ends with a `run_end` summary (emails, auto-approved, awaiting human, verified, blocked, LLM calls, tokens).
 - **Details:** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 

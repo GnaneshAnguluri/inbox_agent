@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 import pytest
 
-from app.calendar_service import (
+from src.calendar_service import (
     check_availability,
     create_event,
     delete_event,

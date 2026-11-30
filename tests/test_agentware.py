@@ -1,4 +1,4 @@
-from app.agent.tools import ALLOWED_TOOLS, READ_ONLY_TOOLS, WRITE_TOOLS
+from src.agent.tools import ALLOWED_TOOLS, READ_ONLY_TOOLS, WRITE_TOOLS
 
 
 def test_tool_registry_separation():

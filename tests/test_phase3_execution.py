@@ -1,14 +1,14 @@
 from unittest.mock import MagicMock
 import pytest
 
-from app.agent.classifier import EmailClassification
-from app.agent.executor import ActionExecutor, ExecutionError
-from app.agent.extractor import ExtractedEmailInfo
-from app.agent.llm import GeminiProvider, LLMError
-from app.agent.planner import ExecutionPlan, PlannedAction, build_execution_plan
-from app.agent.tools import ToolPermissionError, ToolRegistry
-from app.memory.database import Database
-from app.security.policy import PolicyViolationError
+from src.agent.classifier import EmailClassification
+from src.agent.executor import ActionExecutor, ExecutionError
+from src.agent.extractor import ExtractedEmailInfo
+from src.agent.llm import GeminiProvider, LLMError
+from src.agent.planner import ExecutionPlan, PlannedAction, build_execution_plan
+from src.agent.tools import ToolPermissionError, ToolRegistry
+from src.memory.database import Database
+from src.security.policy import PolicyViolationError
 
 
 def _mock_tools(gmail_svc=None, cal_svc=None) -> ToolRegistry:
@@ -188,9 +188,9 @@ def test_llm_retry_on_transient_error():
 
 
 def test_watch_cycle_detects_new_email_and_skips_duplicate(tmp_path):
-    from app.agent.llm import LLMProvider
-    from app.agent.orchestrator import AgentOrchestrator
-    from app.main import run_watch_cycle
+    from src.agent.llm import LLMProvider
+    from src.agent.orchestrator import AgentOrchestrator
+    from src.main import run_watch_cycle
 
     class SingleStubLLM(LLMProvider):
         def __init__(self):
@@ -242,9 +242,9 @@ def test_watch_cycle_detects_new_email_and_skips_duplicate(tmp_path):
 
 
 def test_watch_cycle_auto_execute_runs_without_human_in_loop(tmp_path):
-    from app.agent.llm import LLMProvider
-    from app.agent.orchestrator import AgentOrchestrator
-    from app.main import run_watch_cycle
+    from src.agent.llm import LLMProvider
+    from src.agent.orchestrator import AgentOrchestrator
+    from src.main import run_watch_cycle
 
     class AutoStubLLM(LLMProvider):
         def __init__(self):

@@ -4,7 +4,7 @@
     python scripts/drip.py --gap 15 --extra 09-body-attendee-injection 10-control-legit-cc
 
 --extra adds files from tests/trap-pack/extra/ after the seed emails (name without .eml).
-Start the watcher (python -u -m app.main --watch --auto --interval 5) before this script.
+Start the watcher (python -u -m src.main --watch --auto --interval 5) before this script.
 """
 import argparse
 from pathlib import Path

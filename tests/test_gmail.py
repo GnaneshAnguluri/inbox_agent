@@ -2,7 +2,7 @@ import base64
 from unittest.mock import MagicMock
 import pytest
 
-from app.gmail import (
+from src.gmail import (
     add_label,
     archive_email,
     get_email,

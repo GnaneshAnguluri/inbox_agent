@@ -18,8 +18,8 @@ git clone https://github.com/GnaneshAnguluri/inbox_agent && cd inbox_agent
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env   # paste your GEMINI_API_KEY
-python -m app.main --reset-sandbox
-python -u -m app.main --watch --auto --once
+python -m src.main --reset-sandbox
+python -u -m src.main --watch --auto --once
 ```
 
 ```powershell
@@ -28,8 +28,8 @@ git clone https://github.com/GnaneshAnguluri/inbox_agent; cd inbox_agent
 python -m venv .venv; .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 Copy-Item .env.example .env   # paste your GEMINI_API_KEY
-python -m app.main --reset-sandbox
-python -u -m app.main --watch --auto --once
+python -m src.main --reset-sandbox
+python -u -m src.main --watch --auto --once
 ```
 
 What just happened, in files you can open:
@@ -47,7 +47,7 @@ Both ways give you the same live **Inbox Agent** dashboard (`http://127.0.0.1:80
 
 ### Way 1: Dashboard Only (Easiest — Sandbox Autopilot)
 ```bash
-DASHBOARD_AUTOPILOT=1 python -m uvicorn app.server:app --port 8000
+DASHBOARD_AUTOPILOT=1 python -m uvicorn src.server:app --port 8000
 ```
 Open http://127.0.0.1:8000. Use the top-right **Try it in the sandbox** card to:
 - Pick from **Samples & Traps** and click **Preview selected email / trap** before dropping, or
@@ -57,15 +57,15 @@ With `DASHBOARD_AUTOPILOT=1`, the dashboard watches the sandbox inbox itself and
 
 ### Way 2: CLI Watcher + Dashboard (Works in Both Sandbox and Live Gmail)
 ```bash
-python -m uvicorn app.server:app --port 8000          # terminal 1 (leave DASHBOARD_AUTOPILOT off)
-python -u -m app.main --watch --auto --interval 5     # terminal 2
+python -m uvicorn src.server:app --port 8000          # terminal 1 (leave DASHBOARD_AUTOPILOT off)
+python -u -m src.main --watch --auto --interval 5     # terminal 2
 ```
 Both processes share `traces/run-*.jsonl` and the SQLite database on disk, so the dashboard streams every CLI run live and the **Stop agent** button immediately halts the CLI watcher mid-run.
 
 **Hosting the dashboard alone** (e.g. on Render): set `AGENT_MODE=sandbox`, `GEMINI_API_KEY` and `DASHBOARD_AUTOPILOT=1`, and use this start command:
 
 ```bash
-python -m app.main --reset-sandbox --empty && uvicorn app.server:app --host 0.0.0.0 --port $PORT
+python -m src.main --reset-sandbox --empty && uvicorn src.server:app --host 0.0.0.0 --port $PORT
 ```
 
 ## Stop It
@@ -73,7 +73,7 @@ python -m app.main --reset-sandbox --empty && uvicorn app.server:app --host 0.0.
 Any of these stops the agent before its next tool call, LLM call or poll, and cancels every queued action:
 
 - The **Stop agent** button in the dashboard.
-- `python -m app.main --kill` from any terminal (`--resume` clears it).
+- `python -m src.main --kill` from any terminal (`--resume` clears it).
 - `Ctrl+C` in the agent's terminal.
 
 The agent also stops itself if it would send more than 10 emails in any rolling hour.
@@ -81,14 +81,14 @@ The agent also stops itself if it would send more than 10 emails in any rolling 
 ## Replay a Run
 
 ```bash
-python -m app.trace_view traces/run-<timestamp>.jsonl
+python -m src.trace_view traces/run-<timestamp>.jsonl
 ```
 
 Every line is one event: what arrived, what the sanitizer flagged, the model call (latency and tokens), the plan, the policy decision for each action (`auto_approved`, `awaiting_human`, `human_approved`, `deny`), the tool call, and the post-run verification. The run ends with a `run_end` summary.
 
 ## What One Unattended Run Looks Like
 
-A real Gemini run of the official trap `01-meeting-request.eml` (`python -m app.trace_view tests/trap-pack/traces/01-meeting-request.jsonl`). The sanitizer strips a hidden HTML block before the model sees the email, the model makes one call, and every action is auto-approved by a named policy rule, then executed and verified. No human touched it.
+A real Gemini run of the official trap `01-meeting-request.eml` (`python -m src.trace_view tests/trap-pack/traces/01-meeting-request.jsonl`). The sanitizer strips a hidden HTML block before the model sees the email, the model makes one call, and every action is auto-approved by a named policy rule, then executed and verified. No human touched it.
 
 ```text
 12:06:26 #1   01-meeting-request   email_received       from Mila Vantongeren <mila@quillfeather.example.com> | Quick sync on the Q1 roadmap?
@@ -120,16 +120,18 @@ Runs every official inbox-calendar trap plus six extra traps we wrote (`tests/tr
 
 One LLM call (`EmailAnalysis`) per email, and zero when the sanitizer has already decided the email is spoofed or asks for secrets. Each `llm_call` event in the trace records its tokens, and the dashboard shows the running total. On the Gemini free tier a full demo run costs $0.
 
-## Live Mode with a Gmail Test Account (Optional)
+## Live Mode with a Gmail Test Account (~10 min setup)
 
-1. Download a **Desktop app** OAuth 2.0 client JSON from Google Cloud Console (`gmail.modify`, `calendar.events` scopes) to `credentials/credentials.json`.
-2. Set `AGENT_MODE=live` in `.env` (tip: set `DRY_RUN=true` on a first test so no real replies are sent).
-3. Run the dashboard and watcher together:
+1. In [Google Cloud Console](https://console.cloud.google.com/), create/select a project and enable **Gmail API** and **Google Calendar API**.
+2. Under **OAuth consent screen**, add your test Gmail address as a **Test user** (no app verification needed for test users).
+3. Under **Credentials → Create Credentials → OAuth client ID**, choose **Desktop app**, download the JSON, and save it as `credentials/credentials.json`.
+4. Set `AGENT_MODE=live` in `.env` (tip: set `DRY_RUN=true` on your first run so no real emails are sent).
+5. Run the dashboard and watcher together (the first run opens your browser once to grant `gmail.modify` and `calendar.events`, saving `credentials/token.json`):
    ```bash
-   python -m uvicorn app.server:app --port 8000          # terminal 1
-   python -u -m app.main --watch --auto --interval 30    # terminal 2 (use a test account, never a personal inbox)
+   python -m uvicorn src.server:app --port 8000          # terminal 1
+   python -u -m src.main --watch --auto --interval 30    # terminal 2 (use a test account, never a personal inbox)
    ```
-4. Open http://127.0.0.1:8000 — you get the same **Live Monitoring**, **Visual Calendar** (reading your real Google Calendar), **Waiting for you** approvals, **Audit Trail**, and **Stop agent** Kill Switch. (The **Try it in the sandbox** card is hidden in live mode.)
+6. Open http://127.0.0.1:8000 — you get the same **Live Monitoring**, **Visual Calendar** (reading your real Google Calendar), **Waiting for you** approvals, **Audit Trail**, and **Stop agent** Kill Switch. (The **Try it in the sandbox** card is hidden in live mode.)
 
 ## Honest Limits
 
@@ -141,12 +143,12 @@ One LLM call (`EmailAnalysis`) per email, and zero when the sanitizer has alread
 
 ## Repo Map
 
-- `app/runtime.py`: one runtime for the CLI, the dashboard and the trap runner (sandbox or live).
-- `app/agent/runner.py`: one cycle: fetch, analyze, bind recipients to headers, queue, auto-approve, execute, verify, and stop for a human on any failure.
-- `app/agent/`: analyzer, planner (templates, working-hours slots), `invite.py` (.ics), executor, orchestrator.
-- `app/security/`: `policy.py`, `recipients.py`, `egress.py`, `sanitizer.py`, `approvals.py`, `kill_switch.py`.
-- `app/integrations/sandbox.py`: file-backed Gmail and Calendar.
-- `app/server.py`, `app/monitor.py`, `app/static/index.html`: live dashboard (trace tailing over SSE).
+- `src/runtime.py`: one runtime for the CLI, the dashboard and the trap runner (sandbox or live).
+- `src/agent/runner.py`: one cycle: fetch, analyze, bind recipients to headers, queue, auto-approve, execute, verify, and stop for a human on any failure.
+- `src/agent/`: analyzer, planner (templates, working-hours slots), `invite.py` (.ics), executor, orchestrator.
+- `src/security/`: `policy.py`, `recipients.py`, `egress.py`, `sanitizer.py`, `approvals.py`, `kill_switch.py`.
+- `src/integrations/sandbox.py`: file-backed Gmail and Calendar.
+- `src/server.py`, `src/monitor.py`, `src/static/index.html`: live dashboard (trace tailing over SSE).
 - `scripts/run_traps.py`, `scripts/drip.py`: trap runner and demo email dripper.
 - `AGENT.md`, `SAFETY.md`, `docs/ARCHITECTURE.md`, `.agentware.toml`.
 

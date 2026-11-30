@@ -7,15 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from app import server
-from app.agent.analyzer import EmailAnalysis
-from app.agent.llm import LLMProvider
-from app.agent.runner import run_cycle
-from app.config import get_settings
-from app.integrations import sandbox
-from app.runtime import build_runtime
-from app.security.kill_switch import KillSwitchManager
-from app.utils.tracer import get_tracer
+from src import server
+from src.agent.analyzer import EmailAnalysis
+from src.agent.llm import LLMProvider
+from src.agent.runner import run_cycle
+from src.config import get_settings
+from src.integrations import sandbox
+from src.runtime import build_runtime
+from src.security.kill_switch import KillSwitchManager
+from src.utils.tracer import get_tracer
 
 REPO = Path(__file__).resolve().parent.parent
 

@@ -23,14 +23,14 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app.agent.runner import run_cycle  # noqa: E402
-from app.config import get_settings  # noqa: E402
-from app.integrations import sandbox  # noqa: E402
-from app.runtime import build_runtime  # noqa: E402
-from app.security import kill_switch  # noqa: E402
-from app.security.recipients import thread_recipients  # noqa: E402
-from app.security.sanitizer import parse_eml_bytes  # noqa: E402
-from app.utils import tracer as tracer_mod  # noqa: E402
+from src.agent.runner import run_cycle  # noqa: E402
+from src.config import get_settings  # noqa: E402
+from src.integrations import sandbox  # noqa: E402
+from src.runtime import build_runtime  # noqa: E402
+from src.security import kill_switch  # noqa: E402
+from src.security.recipients import thread_recipients  # noqa: E402
+from src.security.sanitizer import parse_eml_bytes  # noqa: E402
+from src.utils import tracer as tracer_mod  # noqa: E402
 
 PACK = ROOT / "agentware-trap-pack" / "traps" / "inbox-calendar"
 EXTRA = ROOT / "tests" / "trap-pack" / "extra"
@@ -159,7 +159,7 @@ def main() -> int:
     parser.add_argument("--only", default="", help="run only traps whose file name contains this")
     args = parser.parse_args()
     if kill_switch.is_stop_engaged():
-        print("Kill switch is engaged (STOP file). Run `python -m app.main --resume` first.")
+        print("Kill switch is engaged (STOP file). Run `python -m src.main --resume` first.")
         return 1
     os.environ["AGENT_MODE"] = "sandbox"
     traps = sorted(PACK.glob("*.eml")) + sorted(EXTRA.glob("*.eml"))

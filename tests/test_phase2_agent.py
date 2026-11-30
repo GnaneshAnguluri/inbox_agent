@@ -1,11 +1,11 @@
 from unittest.mock import MagicMock
 import pytest
 
-from app.agent.classifier import EmailClassification
-from app.agent.extractor import ExtractedEmailInfo
-from app.agent.llm import LLMError, LLMProvider
-from app.agent.orchestrator import AgentOrchestrator
-from app.agent.tools import ToolPermissionError, ToolRegistry
+from src.agent.classifier import EmailClassification
+from src.agent.extractor import ExtractedEmailInfo
+from src.agent.llm import LLMError, LLMProvider
+from src.agent.orchestrator import AgentOrchestrator
+from src.agent.tools import ToolPermissionError, ToolRegistry
 
 
 class StubLLMProvider(LLMProvider):

@@ -1,8 +1,8 @@
 from fastapi.testclient import TestClient
 
-from app.config import get_settings
-from app.memory.database import Database
-from app.server import app
+from src.config import get_settings
+from src.memory.database import Database
+from src.server import app
 
 
 def test_dashboard_and_status(tmp_path, monkeypatch):

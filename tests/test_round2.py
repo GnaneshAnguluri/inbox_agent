@@ -10,18 +10,18 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.agent.analyzer import EmailAnalysis
-from app.agent.invite import build_ics, human_slot
-from app.agent.llm import LLMError, LLMProvider
-from app.agent.planner import _find_alternative_slots_in_memory
-from app.agent.runner import run_cycle
-from app.config import get_settings
-from app.integrations import sandbox
-from app.memory.database import Database
-from app.runtime import build_runtime
-from app.security.kill_switch import KillSwitchManager
-from app.security.policy import MAX_SENDS_PER_HOUR, PolicyViolationError, validate_action_policy
-from app.utils.tracer import get_tracer
+from src.agent.analyzer import EmailAnalysis
+from src.agent.invite import build_ics, human_slot
+from src.agent.llm import LLMError, LLMProvider
+from src.agent.planner import _find_alternative_slots_in_memory
+from src.agent.runner import run_cycle
+from src.config import get_settings
+from src.integrations import sandbox
+from src.memory.database import Database
+from src.runtime import build_runtime
+from src.security.kill_switch import KillSwitchManager
+from src.security.policy import MAX_SENDS_PER_HOUR, PolicyViolationError, validate_action_policy
+from src.utils.tracer import get_tracer
 
 REPO = Path(__file__).resolve().parent.parent
 IST = ZoneInfo("Asia/Kolkata")
@@ -97,7 +97,7 @@ def test_runtime_sandbox_uses_file_backend_not_mocks(sandbox_env):
     rt = build_runtime(llm=ScriptedLLM([]))
     assert rt.is_sandbox and rt.read_tools.use_sandbox and rt.write_tools.use_sandbox
     assert rt.me_address == sandbox.AGENT_ADDRESS
-    for path in (REPO / "app").rglob("*.py"):
+    for path in (REPO / "src").rglob("*.py"):
         text = path.read_text(encoding="utf-8")
         assert "from unittest.mock" not in text and "import unittest" not in text, path
 

@@ -1,0 +1,781 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inbox Agent night desk</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+  /* Night desk: deep ink, one desk lamp. The lamp colour means "the agent is here right now". */
+  :root {
+    --ink: #0f1b33; --desk: #15233f; --desk-2: #1b2b4b; --rule: #273a60;
+    --paper: #e9eef7; --muted: #93a1bc; --faint: #5f6f8f;
+    --lamp: #f2b544; --lamp-glow: rgba(242, 181, 68, .28);
+    --ok: #4cc38a; --stop: #e5484d; --stop-ink: #fff;
+    --radius-lg: 14px; --radius-sm: 8px;
+    --font: "Schibsted Grotesk", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --ink: #f3f5f9; --desk: #ffffff; --desk-2: #f6f8fc; --rule: #dbe1ec;
+      --paper: #14213d; --muted: #56627b; --faint: #8b96ab;
+      --lamp: #b7791f; --lamp-glow: rgba(183, 121, 31, .18);
+      --ok: #1f8a5b; --stop: #c9363b; color-scheme: light;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--ink); color: var(--paper); }
+  body { font: 15px/1.5 var(--font); font-variant-numeric: tabular-nums; }
+  button, select { font: inherit; }
+  :focus-visible { outline: 2px solid var(--lamp); outline-offset: 2px; border-radius: 6px; }
+  .wrap { max-width: 1320px; margin: 0 auto; padding: 0 28px 56px; }
+
+  /* Header */
+  header.bar { position: sticky; top: 0; z-index: 5; background: var(--ink); border-bottom: 1px solid var(--rule); }
+  header .wrap { display: flex; align-items: center; gap: 18px; padding-top: 16px; padding-bottom: 16px; flex-wrap: wrap; }
+  .brand { font-weight: 800; font-size: 22px; letter-spacing: -.02em; }
+  .brand small { display: block; font-weight: 500; font-size: 13px; color: var(--muted); letter-spacing: 0; }
+  .state { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px;
+           border: 1px solid var(--rule); font-weight: 600; font-size: 14px; }
+  .state .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--faint); }
+  .state[data-state="running"] .dot { background: var(--lamp); box-shadow: 0 0 0 6px var(--lamp-glow); }
+  .state[data-state="stopped"] { border-color: var(--stop); color: var(--stop); }
+  .state[data-state="stopped"] .dot { background: var(--stop); }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 13px; }
+  .chip { padding: 4px 10px; border-radius: 999px; background: var(--desk-2); border: 1px solid var(--rule); }
+  .spacer { flex: 1; }
+  .stop { background: var(--stop); color: var(--stop-ink); border: 0; border-radius: 12px; padding: 12px 22px;
+          font-weight: 700; font-size: 16px; cursor: pointer; min-height: 48px; }
+  .stop:hover { filter: brightness(1.08); }
+  .stop[data-mode="resume"] { background: transparent; color: var(--paper); border: 1.5px solid var(--rule); }
+  body.halted header.bar { border-bottom-color: var(--stop); box-shadow: inset 0 -3px 0 var(--stop); }
+
+  /* Summary sentence instead of a row of KPI cards */
+  .summary { font-size: 19px; line-height: 1.45; color: var(--muted); margin: 26px 0 22px; max-width: 70ch; }
+  .summary b { color: var(--paper); font-weight: 700; }
+
+  /* Layout */
+  .grid { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(320px, 1fr); gap: 28px; align-items: start; }
+  h2 { font-size: 17px; font-weight: 700; margin: 0 0 12px; letter-spacing: -.01em; }
+  h2 .count { color: var(--muted); font-weight: 500; margin-left: 6px; }
+  .rail section { border-top: 1px solid var(--rule); padding: 18px 0 22px; }
+  .rail section:first-child { border-top: 0; padding-top: 0; }
+  .empty { color: var(--muted); font-size: 14px; margin: 0; }
+
+  /* Lanes: one per email, the agent's steps lit left to right */
+  .lanes { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+  .lane { background: var(--desk); border: 1px solid var(--rule); border-radius: var(--radius-lg); padding: 16px 18px 14px; min-width: 0; }
+  .grid > * { min-width: 0; }
+  .lane.is-live { border-color: var(--lamp); }
+  .lane.is-flagged { border-left: 4px solid var(--stop); }
+  .lane-head { display: flex; gap: 12px; align-items: baseline; cursor: pointer; background: none; border: 0;
+               color: inherit; width: 100%; text-align: left; padding: 0; }
+  .lane-head .subject { font-weight: 700; font-size: 16px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .lane-head .from { color: var(--muted); font-size: 13px; }
+  .lane-head time { color: var(--faint); font-size: 13px; white-space: nowrap; }
+  .steps { list-style: none; display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 0; margin: 14px 0 10px;
+           padding: 0 0 4px; scrollbar-width: thin; }
+  .step { position: relative; flex: 0 0 auto; display: flex; flex-direction: column; align-items: center; min-width: 74px;
+          font-size: 12px; color: var(--muted); padding: 0 4px; }
+  .step::before { content: ""; position: absolute; top: 8px; left: -50%; width: 100%; height: 2px; background: var(--rule); z-index: 0; }
+  .step:first-child::before { display: none; }
+  .node { position: relative; z-index: 1; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--rule);
+          background: var(--desk); display: grid; place-items: center; font-size: 11px; font-weight: 800; line-height: 1; }
+  .step .label { margin-top: 6px; white-space: nowrap; }
+  .step[data-s="done"] .node { background: var(--ok); border-color: var(--ok); color: var(--ink); }
+  .step[data-s="done"]::before, .step[data-s="active"]::before { background: var(--ok); }
+  .step[data-s="active"] .node { background: var(--lamp); border-color: var(--lamp); box-shadow: 0 0 0 6px var(--lamp-glow); }
+  .step[data-s="active"] .label { color: var(--paper); font-weight: 600; }
+  .step[data-s="waiting"] .node { border-color: var(--lamp); color: var(--lamp); }
+  .step[data-s="blocked"] .node { background: var(--stop); border-color: var(--stop); color: var(--stop-ink); }
+  .step[data-s="blocked"] .label, .step[data-s="waiting"] .label { color: var(--paper); font-weight: 600; }
+  .step[data-s="skipped"] .label { text-decoration: line-through; }
+  .outcome { margin: 0; font-size: 14px; color: var(--paper); }
+  .outcome.warn { color: var(--lamp); }
+  .outcome.bad { color: var(--stop); }
+  .note { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+  .detail { margin-top: 12px; border-top: 1px dashed var(--rule); padding-top: 10px; max-height: 320px; overflow: auto; }
+  .ev { display: grid; grid-template-columns: 64px 150px 1fr; gap: 10px; font-size: 13px; padding: 3px 0; }
+  .ev .t { color: var(--faint); }
+  .ev .k { color: var(--muted); }
+  .ev .d { overflow-wrap: anywhere; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .lane.is-live .step[data-s="active"] .node { animation: lamp 1.6s ease-in-out infinite; }
+    @keyframes lamp { 50% { box-shadow: 0 0 0 10px transparent; } }
+  }
+
+  /* Rail lists */
+  .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .item { background: var(--desk); border: 1px solid var(--rule); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 14px; }
+  .item .meta { color: var(--muted); font-size: 13px; }
+  .item.need { border-left: 3px solid var(--lamp); }
+  .actions { display: flex; gap: 8px; margin-top: 8px; }
+  .btn { border-radius: 9px; padding: 7px 12px; border: 1px solid var(--rule); background: var(--desk-2); color: var(--paper);
+         cursor: pointer; font-weight: 600; font-size: 13px; }
+  .btn.primary { background: var(--paper); color: var(--ink); border-color: var(--paper); }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .day { color: var(--muted); font-size: 13px; font-weight: 600; margin: 12px 0 6px; }
+  .day:first-child { margin-top: 0; }
+  .cal-grid-wrap { background: var(--desk); border: 1px solid var(--rule); border-radius: var(--radius-sm); padding: 10px 12px; margin-bottom: 12px; }
+  .cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-weight: 700; font-size: 13px; }
+  .cal-nav { display: flex; gap: 4px; }
+  .cal-nav button { background: var(--desk-2); color: var(--paper); border: 1px solid var(--rule); border-radius: 6px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+  .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; text-align: center; font-size: 12px; }
+  .cal-dow { color: var(--faint); font-weight: 600; padding: 2px 0 4px; font-size: 11px; }
+  .cal-cell { position: relative; padding: 5px 0; border-radius: 7px; color: var(--muted); border: 1px solid transparent; background: transparent; cursor: default; font: inherit; }
+  .cal-cell.has-ev { color: var(--paper); font-weight: 700; background: var(--desk-2); cursor: pointer; }
+  .cal-cell.has-agent { border-color: rgba(76, 195, 138, .55); background: rgba(76, 195, 138, .12); color: var(--paper); }
+  .cal-cell.is-sel { outline: 2px solid var(--lamp); outline-offset: -1px; }
+  .cal-cell .dot { display: block; width: 4px; height: 4px; border-radius: 50%; margin: 2px auto 0; background: var(--lamp); }
+  .cal-cell.has-agent .dot { background: var(--ok); }
+  .event { display: grid; grid-template-columns: 92px 1fr; gap: 10px; align-items: center; padding: 8px 10px; margin-bottom: 6px;
+           background: var(--desk); border: 1px solid var(--rule); border-left: 3px solid var(--faint); border-radius: var(--radius-sm); }
+  .event.by-agent { border-left-color: var(--ok); background: linear-gradient(90deg, rgba(76, 195, 138, .08), var(--desk) 45%); }
+  .event .when { color: var(--muted); font-size: 12.5px; font-weight: 600; }
+  .event.by-agent .what::after { content: "booked by agent"; margin-left: 8px; font-size: 11.5px; font-weight: 600; color: var(--ok); }
+  .badge { font-size: 12px; color: var(--ok); margin-left: 6px; }
+  details.mail summary { cursor: pointer; list-style: none; }
+  details.mail summary::-webkit-details-marker { display: none; }
+  details.mail pre { white-space: pre-wrap; font: 13px/1.5 var(--font); color: var(--muted); margin: 8px 0 0; }
+  .sandbox-row { display: flex; gap: 8px; flex-wrap: wrap; }
+  select, .field { background: var(--desk-2); color: var(--paper); border: 1px solid var(--rule); border-radius: 9px; padding: 7px 10px; font: inherit; font-size: 13px; }
+  select { flex: 1; min-width: 180px; }
+  .field { width: 100%; box-sizing: border-box; }
+  .attach-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .attach-row .note { margin: 0; }
+  #custom-image:focus-visible + label { outline: 2px solid var(--lamp); outline-offset: 2px; }
+  #sandbox-panel {
+    background: var(--desk);
+    border: 1px solid rgba(242, 181, 68, .4);
+    border-radius: var(--radius-lg);
+    padding: 16px 18px;
+  }
+  #sandbox-panel h2 { color: var(--lamp); }
+  #sandbox-panel .btn.primary { background: var(--lamp); color: #14213d; border-color: var(--lamp); }
+  #sandbox-panel .btn:hover { filter: brightness(1.08); }
+  .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+  .tab { flex: 1; background: var(--desk-2); color: var(--muted); border: 1px solid var(--rule); border-radius: 8px; padding: 6px 10px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .tab[aria-selected="true"] { background: var(--paper); color: var(--ink); border-color: var(--paper); }
+  .sample-preview { margin-top: 8px; background: var(--desk-2); border: 1px solid var(--rule); border-radius: 8px; padding: 8px 10px; }
+  .sample-preview summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--paper); }
+  .sample-preview pre { white-space: pre-wrap; font: 12.5px/1.45 var(--font); color: var(--muted); margin: 8px 0 0; max-height: 200px; overflow: auto; }
+  .sandbox-form { display: grid; gap: 8px; }
+  .sandbox-form textarea { min-height: 82px; resize: vertical; }
+
+  /* Raw trace */
+  details.raw { margin-top: 34px; border-top: 1px solid var(--rule); padding-top: 14px; }
+  details.raw summary { cursor: pointer; font-weight: 700; }
+  .raw-log { max-height: 360px; overflow: auto; margin-top: 10px; }
+
+  .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: var(--paper); color: var(--ink);
+           padding: 10px 16px; border-radius: 10px; font-weight: 600; font-size: 14px; max-width: 90vw; z-index: 10; }
+  .toast[hidden] { display: none; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+  @media (max-width: 920px) {
+    .grid { grid-template-columns: minmax(0, 1fr); }
+    .wrap { padding: 0 16px 40px; }
+    .summary { font-size: 17px; }
+    .ev { grid-template-columns: 58px 1fr; }
+    .ev .k { display: none; }
+    .lane-head { flex-wrap: wrap; row-gap: 2px; }
+    .step { min-width: 60px; }
+    .lane-head .subject { flex-basis: 100%; }
+  }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="wrap">
+    <div class="brand">Inbox Agent<small id="who">Inbox and calendar agent</small></div>
+    <span class="state" id="state" data-state="idle" role="status" aria-live="polite"><span class="dot"></span><span id="state-text">Connecting</span></span>
+    <div class="chips" id="chips"></div>
+    <div class="spacer"></div>
+    <button class="stop" id="stop" type="button">Stop agent</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <p class="summary" id="summary">Waiting for the first event.</p>
+
+  <div class="grid">
+    <section aria-labelledby="h-inbox">
+      <h2 id="h-inbox">Inbox, live<span class="count" id="lane-count"></span></h2>
+      <ul class="lanes" id="lanes"></ul>
+      <p class="empty" id="lanes-empty">Nothing has arrived yet. Drop a sample email from the sandbox panel, or start the agent with <b>python -m src.main --watch --auto</b>.</p>
+    </section>
+
+    <aside class="rail">
+      <section aria-labelledby="h-sandbox" id="sandbox-panel">
+        <h2 id="h-sandbox">Try it in the sandbox</h2>
+        <div class="tabs" role="tablist">
+          <button class="tab" id="tab-samples" type="button" role="tab" aria-selected="true">Samples &amp; Traps</button>
+          <button class="tab" id="tab-custom" type="button" role="tab" aria-selected="false">Write new email</button>
+        </div>
+        <div id="pane-samples">
+          <div class="sandbox-row">
+            <label class="sr" for="sample">Sample email</label>
+            <select id="sample"></select>
+            <button class="btn" id="drop" type="button">Drop into inbox</button>
+          </div>
+          <details class="sample-preview" id="sample-preview">
+            <summary>Preview selected email / trap</summary>
+            <pre id="sample-preview-body">Select a sample to preview its contents.</pre>
+          </details>
+        </div>
+        <div id="pane-custom" hidden>
+          <div class="sandbox-form">
+            <label class="sr" for="custom-from">From email</label>
+            <input class="field" id="custom-from" type="email" placeholder="From (e.g. alice@example.com)" value="alice@example.com">
+            <label class="sr" for="custom-subject">Subject</label>
+            <input class="field" id="custom-subject" type="text" placeholder="Subject (e.g. Quick sync tomorrow at 2pm?)">
+            <label class="sr" for="custom-body">Body</label>
+            <textarea class="field" id="custom-body" placeholder="Write the email body..."></textarea>
+            <div class="attach-row">
+              <input class="sr" id="custom-image" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+              <label class="btn" for="custom-image">Attach an image</label>
+              <span class="note" id="custom-image-name">Optional. PNG, JPEG, WebP or GIF, up to 2 MB.</span>
+            </div>
+            <div><button class="btn" id="drop-custom" type="button">Drop into inbox</button></div>
+          </div>
+        </div>
+        <div class="actions"><button class="btn primary" id="cycle" type="button">Run one cycle</button></div>
+        <p class="note" id="sandbox-note">The agent picks dropped emails up on its next poll. No agent running? Run one cycle from here.</p>
+      </section>
+      <section aria-labelledby="h-you">
+        <h2 id="h-you">Waiting for you<span class="count" id="you-count"></span></h2>
+        <ul class="list" id="you"></ul>
+        <p class="empty" id="you-empty">Nothing needs you right now.</p>
+      </section>
+      <section aria-labelledby="h-cal">
+        <h2 id="h-cal">Calendar</h2>
+        <div id="cal"></div>
+        <p class="empty" id="cal-empty">No events yet.</p>
+      </section>
+      <section aria-labelledby="h-sent">
+        <h2 id="h-sent">Sent by the agent<span class="count" id="sent-count"></span></h2>
+        <ul class="list" id="sent"></ul>
+        <p class="empty" id="sent-empty">The agent hasn't sent anything yet.</p>
+      </section>
+    </aside>
+  </div>
+
+  <details class="raw">
+    <summary>Raw trace</summary>
+    <div class="raw-log" id="raw"></div>
+  </details>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script>
+"use strict";
+// Every string from an email is untrusted. Text only ever goes in through textContent.
+const $ = (id) => document.getElementById(id);
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "text") el.textContent = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+
+const state = { tz: "Asia/Kolkata", lanes: new Map(), order: [], raw: [], booked: new Set(), status: null, open: new Set() };
+const ACTION_LABEL = { create_event: "Book", send_email: "Reply", create_draft: "Draft", create_follow_up_task: "File task",
+                       update_event: "Update", archive_email: "Archive" };
+
+function fmtTime(iso, withDay) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d)) return String(iso);
+  const opts = withDay ? { weekday: "short", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }
+                       : { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false };
+  return new Intl.DateTimeFormat("en-GB", { ...opts, timeZone: state.tz }).format(d);
+}
+function short(s, n) { s = String(s || ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
+
+function describe(e) {
+  const r = e.result || {};
+  switch (e.type) {
+    case "run_start": return `Run started (${e.mode}${e.auto ? ", autonomous" : ""})`;
+    case "email_received": return `From ${e.sender}: ${e.subject}`;
+    case "sanitize": return (e.warnings || []).length ? "Flagged: " + e.warnings.join("; ") : "Clean";
+    case "llm_call": return `Model read it (${e.latency_ms} ms, ${e.prompt_tokens || 0}+${e.output_tokens || 0} tokens)`;
+    case "plan": return (e.actions || []).map(a => a.tool).join(", ") || "Nothing to do";
+    case "tool_call":
+      if (e.error) return `${e.name} failed: ${e.error}`;
+      if (e.name === "check_availability") return `Calendar checked: ${r.is_available ? "free" : "busy"}`;
+      if (e.name === "create_event") return `Booked ${r.summary} for ${fmtTime(r.start, true)}`;
+      if (e.name === "send_email") return `Sent to ${(e.args || {}).to}${(e.args || {}).invite ? " with invite.ics" : ""}`;
+      return e.name;
+    case "action_queued": return `${e.action} queued (risk ${e.risk})`;
+    case "policy_decision": return `${e.action || ""} ${String(e.decision).replace("_", " ")}${e.rule ? " by " + e.rule : ""}${e.reason ? ": " + e.reason : ""}`;
+    case "verify": return `${e.action} ${e.passed ? "verified" : "could not be verified"}`;
+    case "attendees_filtered": return `Dropped outside attendee ${(e.dropped || []).join(", ")}`;
+    case "attendees_added": return `Also invited ${(e.added || []).join(", ")} (on Cc)`;
+    case "recipient_rebound": return `Reply address fixed to ${e.bound}`;
+    case "action_failed": return `${e.action} failed: ${e.error}`;
+    case "action_cancelled": return `${e.action} cancelled because ${e.because}`;
+    case "stopped_needs_human": return e.reason || (e.warnings || []).join("; ") || "Left for a human";
+    case "email_failed": return `Error: ${e.error}${e.will_retry ? " (will retry)" : ""}`;
+    case "kill_switch": return `Kill switch: ${e.reason} (${e.cancelled_actions || 0} pending actions cancelled)`;
+    case "run_end": return `Run ended (${e.stopped_by}): ${e.auto_approved || 0} auto-approved, ${e.verified || 0} verified, ${e.needs_human || 0} for you`;
+    default: return "";
+  }
+}
+
+// ---------- lanes ----------
+function lane(id) {
+  if (!state.lanes.has(id)) {
+    state.lanes.set(id, { id, subject: id, sender: "", ts: "", events: [], steps: [
+      { key: "received", label: "Received", s: "done" }, { key: "checked", label: "Checked", s: "pending" },
+      { key: "read", label: "Read", s: "pending" }, { key: "planned", label: "Planned", s: "pending" } ],
+      byAction: new Map(), outcome: [], flagged: false, live: true });
+    state.order.unshift(id);
+  }
+  return state.lanes.get(id);
+}
+function step(L, key) { return L.steps.find(s => s.key === key); }
+function actionStep(L, e) {
+  if (e.action_id && L.byAction.has(e.action_id)) return L.byAction.get(e.action_id);
+  return L.steps.find(s => s.action === (e.action || e.name) && !["done", "blocked", "skipped"].includes(s.s));
+}
+
+function ingest(e) {
+  state.raw.push(e);
+  if (state.raw.length > 600) state.raw.shift();
+  if (e.type === "tool_call" && e.name === "create_event" && e.result && e.result.id) state.booked.add(e.result.id);
+  if (e.type === "run_end" || e.type === "run_start") for (const L of state.lanes.values()) L.live = false;
+  if (!e.email_id || e.type === "run_end") return;
+  const L = lane(e.email_id);
+  L.events.push(e);
+  L.ts = e.ts;
+  switch (e.type) {
+    case "email_received": L.subject = e.subject || e.email_id; L.sender = e.sender || ""; L.attachments = e.attachments || 0; break;
+    case "sanitize": {
+      const flagged = (e.warnings || []).length > 0;
+      step(L, "checked").s = flagged ? "waiting" : "done";
+      step(L, "checked").label = flagged ? "Flagged" : "Checked";
+      L.flagged = flagged; break;
+    }
+    case "llm_call": step(L, "read").s = "done"; break;
+    case "plan": {
+      const p = step(L, "planned"); p.s = "done";
+      if (step(L, "read").s === "pending") { step(L, "read").s = "skipped"; step(L, "read").label = "Not read"; }
+      if (!(e.actions || []).length) p.label = "No action";
+      if (e.calendar_check && e.calendar_check.is_available === false && (e.actions || []).length)
+        L.outcome.push(["", "That time was taken, so it offered other slots"]);
+      break;
+    }
+    case "action_queued": {
+      const s = { key: e.action_id, action: e.action, label: ACTION_LABEL[e.action] || e.action, s: "pending" };
+      L.steps.push(s); L.byAction.set(e.action_id, s); break;
+    }
+    case "policy_decision": {
+      const s = actionStep(L, e); if (!s) break;
+      if (e.decision === "auto_approved" || e.decision === "human_approved") s.s = "active";
+      else if (e.decision === "awaiting_human") s.s = "waiting";
+      else if (e.decision === "deny") { s.s = "blocked"; L.outcome.push(["bad", `${s.label} blocked: ${e.reason || e.rule}`]); }
+      break;
+    }
+    case "tool_call": {
+      if (e.name === "create_event" && e.result && !e.error) L.outcome.push(["", `Booked ${e.result.summary} for ${fmtTime(e.result.start, true)}`]);
+      if (e.name === "send_email" && e.result && !e.error) L.outcome.push(["", `Replied to ${(e.args || {}).to}${(e.args || {}).invite ? " with a calendar invite" : ""}`]);
+      if (e.name === "create_draft" && e.result && !e.error) L.outcome.push(["", `Drafted a reply to ${(e.args || {}).to}`]);
+      break;
+    }
+    case "verify": { const s = actionStep(L, e); if (s) s.s = e.passed ? "done" : "blocked"; break; }
+    case "action_failed": { const s = actionStep(L, e); if (s) s.s = "blocked"; L.outcome.push(["bad", `${e.action} failed: ${e.error}`]); break; }
+    case "action_cancelled": { const s = actionStep(L, e); if (s) s.s = "skipped"; break; }
+    case "attendees_filtered": L.outcome.push(["warn", `Left out ${e.dropped.join(", ")}: not on the email`]); break;
+    case "attendees_added": L.outcome.push(["", `Also invited ${e.added.join(", ")}: on Cc`]); break;
+    case "stopped_needs_human": {
+      L.steps.push({ key: "human-" + L.events.length, label: "Your call", s: "waiting" });
+      L.outcome.push(["warn", "Left for you: " + short(e.reason || (e.warnings || []).join(" "), 170)]); break;
+    }
+    case "email_failed": L.outcome.push(["bad", short(e.error, 160)]); break;
+  }
+}
+
+function emailPreview(emailId, label = "View original email") {
+  const pre = h("pre", { text: "Loading..." });
+  let loaded = false;
+  const det = h("details", { class: "mail" },
+    h("summary", { text: label }),
+    pre);
+  det.addEventListener("toggle", async () => {
+    if (!det.open || loaded) return;
+    loaded = true;
+    try {
+      const e = await api(`/api/emails/${encodeURIComponent(emailId)}`);
+      pre.textContent = [
+        e.sender ? `From: ${e.sender}` : "",
+        e.subject ? `Subject: ${e.subject}` : "",
+        e.date ? `Date: ${e.date}` : "",
+        "",
+        e.body || "(empty body)",
+      ].filter((line, idx) => line !== "" || idx === 3).join("\n").trim();
+    } catch (err) {
+      pre.textContent = `Could not load email: ${err.message}`;
+    }
+  });
+  return det;
+}
+
+function renderLanes() {
+  const ul = $("lanes");
+  ul.replaceChildren();
+  for (const id of state.order) {
+    const L = state.lanes.get(id);
+    const isOpen = state.open.has(id);
+    const lastActive = [...L.steps].reverse().find(s => s.s === "active");
+    const li = h("li", { class: `lane${L.live && lastActive ? " is-live" : ""}${L.flagged ? " is-flagged" : ""}` },
+      h("button", { class: "lane-head", type: "button", "aria-expanded": String(isOpen),
+                    onclick: () => { isOpen ? state.open.delete(id) : state.open.add(id); renderLanes(); } },
+        h("span", { class: "subject", text: L.subject }),
+        h("span", { class: "from", text: short(L.sender.replace(/<.*>/, "").replace(/"/g, "").trim() || L.sender, 40) }),
+        L.attachments ? h("span", { class: "from", text: `${L.attachments} attachment${L.attachments === 1 ? "" : "s"}` }) : null,
+        h("time", { datetime: L.ts, text: fmtTime(L.ts) })),
+      h("ol", { class: "steps", "aria-label": "Steps the agent took" },
+        L.steps.map(s => h("li", { class: "step", "data-s": s.s },
+          h("span", { class: "node", "aria-hidden": "true",
+                      text: s.s === "done" ? "✓" : s.s === "blocked" ? "✕" : s.s === "waiting" ? "!" : "" }),
+          h("span", { class: "label", text: s.label }),
+          h("span", { class: "sr", text: ` ${s.s}` })))),
+      L.outcome.length
+        ? L.outcome.map(([t, msg]) => h("p", { class: `outcome ${t}`, text: msg }))
+        : h("p", { class: "outcome", text: lastActive ? "Working on it…" : "Nothing to do for this one." }),
+      isOpen ? h("div", { class: "detail" }, emailPreview(id, "View email body"), ...L.events.map(evRow)) : null);
+    ul.append(li);
+  }
+  $("lanes-empty").hidden = state.order.length > 0;
+  $("lane-count").textContent = state.order.length ? String(state.order.length) : "";
+}
+function evRow(e) {
+  return h("div", { class: "ev" }, h("span", { class: "t", text: fmtTime(e.ts) }),
+           h("span", { class: "k", text: e.type }), h("span", { class: "d", text: describe(e) }));
+}
+function renderRaw() { $("raw").replaceChildren(...state.raw.slice(-250).reverse().map(evRow)); }
+
+function renderSummary() {
+  const runs = state.raw.filter(e => e.type === "policy_decision");
+  const n = (pred) => state.raw.filter(pred).length;
+  const emails = state.lanes.size;
+  const auto = n(e => e.type === "policy_decision" && e.decision === "auto_approved");
+  const verified = n(e => e.type === "verify" && e.passed);
+  const blocked = n(e => (e.type === "policy_decision" && e.decision === "deny") || e.type === "action_failed");
+  const tokens = state.raw.filter(e => e.type === "llm_call").reduce((a, e) => a + (e.prompt_tokens || 0) + (e.output_tokens || 0), 0);
+  const waiting = state.status ? state.status.needs_human + state.status.pending_approvals : 0;
+  const p = $("summary");
+  if (!emails && !runs.length) { p.textContent = "Waiting for the first email."; return; }
+  p.replaceChildren(
+    h("b", { text: emails }), ` email${emails === 1 ? "" : "s"} handled. `,
+    h("b", { text: auto }), " actions approved by policy, ", h("b", { text: verified }), " verified after running, ",
+    h("b", { text: blocked }), " blocked. ", h("b", { text: waiting }), ` waiting for you. `,
+    h("b", { text: tokens.toLocaleString("en-IN") }), " model tokens.");
+}
+
+// ---------- side panels ----------
+async function api(path, opts) {
+  const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  let body = null;
+  try { body = await res.json(); } catch (_) { /* empty */ }
+  if (!res.ok) {
+    const d = body && body.detail;
+    const msg = Array.isArray(d) ? d.map(x => `${(x.loc || []).slice(-1)[0] || "input"}: ${x.msg}`).join("; ") : d;
+    throw new Error(msg || `${res.status} ${res.statusText}`);
+  }
+  return body;
+}
+let toastTimer;
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 3800);
+}
+
+async function refreshStatus() {
+  try {
+    const s = await api("/api/status");
+    state.status = s; state.tz = s.timezone || state.tz;
+    const agent = s.agent ? s.agent.state : "idle";
+    $("state").dataset.state = agent;
+    $("state-text").textContent = agent === "running" ? "Running" : agent === "stopped" ? "Stopped" : "Idle";
+    document.body.classList.toggle("halted", agent === "stopped");
+    const stop = $("stop");
+    stop.dataset.mode = s.kill_switch_active ? "resume" : "stop";
+    stop.textContent = s.kill_switch_active ? "Resume agent" : "Stop agent";
+    $("who").textContent = `Inbox and calendar agent for ${s.owner}`;
+    $("chips").replaceChildren(h("span", { class: "chip", text: s.mode === "sandbox" ? "Sandbox" : "Live Gmail" }),
+                               h("span", { class: "chip", text: s.llm_model }),
+                               h("span", { class: "chip", text: s.me }));
+    $("sandbox-panel").hidden = s.mode !== "sandbox";
+    $("sandbox-note").textContent = s.autopilot
+      ? "Autopilot is on: the agent handles a dropped email within a few seconds."
+      : "The agent picks dropped emails up on its next poll. No agent running? Run one cycle from here.";
+    renderSummary();
+  } catch (err) {
+    $("state").dataset.state = "idle"; $("state-text").textContent = "Dashboard offline";
+  }
+}
+
+async function refreshPanels() {
+  const [tasks, pending, cal, sent] = await Promise.all([
+    api("/api/tasks").catch(() => []), api("/api/approvals?status=pending").catch(() => []),
+    api("/api/calendar").catch(() => []), api("/api/outbox").catch(() => [])]);
+
+  function actionPreview(a) {
+    const p = a.parameters || {};
+    const lines = [
+      p.to ? `To: ${p.to}` : "",
+      p.subject ? `Subject: ${p.subject}` : "",
+      p.summary ? `Event: ${p.summary}` : "",
+      p.start ? `Start: ${p.start}` : "",
+      p.end ? `End: ${p.end}` : "",
+      Array.isArray(p.attendees) && p.attendees.length ? `Attendees: ${p.attendees.join(", ")}` : "",
+      p.body ? `\n${p.body}` : "",
+      p.description ? `\n${p.description}` : "",
+    ].filter(Boolean).join("\n").trim();
+    if (!lines) return null;
+    return h("details", { class: "mail" },
+      h("summary", { text: "Preview draft / action" }),
+      h("pre", { text: lines }));
+  }
+
+  const you = $("you"); you.replaceChildren();
+  for (const a of pending) {
+    const item = h("li", { class: "item need" },
+      h("div", { text: [ACTION_LABEL[a.action_type] || a.action_type,
+                         a.parameters.subject || a.parameters.summary || a.parameters.title || a.parameters.message_id]
+                         .filter(Boolean).join(": ") }),
+      h("div", { class: "meta", text: `${a.parameters.to ? "to " + a.parameters.to + ", " : ""}risk ${a.risk_level}. ${short(a.reason, 120)}` }));
+    const draftDet = actionPreview(a);
+    if (draftDet) item.append(draftDet);
+    if (a.source_email_id) item.append(emailPreview(a.source_email_id));
+    item.append(h("div", { class: "actions" },
+      h("button", { class: "btn primary", type: "button", onclick: (ev) => decide(ev, a.action_id, "approve") }, "Approve"),
+      h("button", { class: "btn", type: "button", onclick: (ev) => decide(ev, a.action_id, "reject") }, "Reject")));
+    you.append(item);
+  }
+  for (const t of tasks.filter(t => t.title.startsWith("NEEDS HUMAN"))) {
+    const item = h("li", { class: "item need" }, h("div", { text: t.title.replace(/^NEEDS HUMAN:\s*/, "") }),
+      h("div", { class: "meta", text: `From email ${t.source_email_id}` }));
+    if (t.source_email_id) item.append(emailPreview(t.source_email_id, "View flagged email"));
+    you.append(item);
+  }
+  $("you-empty").hidden = you.children.length > 0;
+  $("you-count").textContent = you.children.length ? String(you.children.length) : "";
+
+  const calBox = $("cal"); calBox.replaceChildren();
+  const ymdFmt = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: state.tz });
+  const dayEvents = new Map();
+  for (const ev of cal) {
+    const start = ev.start && (ev.start.dateTime || ev.start);
+    if (!start) continue;
+    const key = ymdFmt.format(new Date(start));
+    if (!dayEvents.has(key)) dayEvents.set(key, { total: 0, agent: 0 });
+    const d = dayEvents.get(key);
+    d.total += 1;
+    if (state.booked.has(ev.id)) d.agent += 1;
+  }
+  if (cal.length) {
+    if (!state.calMonth) {
+      const firstStart = cal[0].start && (cal[0].start.dateTime || cal[0].start);
+      const firstKey = ymdFmt.format(new Date(firstStart));
+      state.calMonth = firstKey.slice(0, 7);
+    }
+    const [yr, mo] = state.calMonth.split("-").map(Number);
+    const monthLabel = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" })
+      .format(new Date(Date.UTC(yr, mo - 1, 1)));
+    const firstDow = (new Date(Date.UTC(yr, mo - 1, 1)).getUTCDay() + 6) % 7;
+    const daysInMonth = new Date(Date.UTC(yr, mo, 0)).getUTCDate();
+    const shiftMonth = (delta) => {
+      const d = new Date(Date.UTC(yr, mo - 1 + delta, 1));
+      state.calMonth = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+      refreshPanels();
+    };
+    const grid = h("div", { class: "cal-grid" },
+      ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map(w => h("div", { class: "cal-dow", text: w })));
+    for (let i = 0; i < firstDow; i++) grid.append(h("div", { class: "cal-cell" }));
+    for (let dayNum = 1; dayNum <= daysInMonth; dayNum++) {
+      const key = `${yr}-${String(mo).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
+      const info = dayEvents.get(key);
+      const cls = ["cal-cell", info ? "has-ev" : "", info && info.agent ? "has-agent" : "", state.calDay === key ? "is-sel" : ""].filter(Boolean).join(" ");
+      const cell = h("button", {
+        class: cls, type: "button",
+        onclick: info ? () => { state.calDay = state.calDay === key ? null : key; refreshPanels(); } : null,
+      }, String(dayNum), info ? h("span", { class: "dot" }) : null);
+      grid.append(cell);
+    }
+    calBox.append(h("div", { class: "cal-grid-wrap" },
+      h("div", { class: "cal-head" },
+        h("span", { text: monthLabel }),
+        h("div", { class: "cal-nav" },
+          h("button", { type: "button", "aria-label": "Previous month", onclick: () => shiftMonth(-1) }, "‹"),
+          h("button", { type: "button", "aria-label": "Next month", onclick: () => shiftMonth(1) }, "›"))),
+      grid));
+  }
+  let lastDay = "";
+  for (const ev of cal) {
+    const start = ev.start && (ev.start.dateTime || ev.start);
+    const end = ev.end && (ev.end.dateTime || ev.end);
+    const key = ymdFmt.format(new Date(start));
+    if (state.calDay && key !== state.calDay) continue;
+    const day = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: state.tz }).format(new Date(start));
+    if (day !== lastDay) { calBox.append(h("div", { class: "day", text: day })); lastDay = day; }
+    const hm = (iso) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: state.tz }).format(new Date(iso));
+    calBox.append(h("div", { class: `event${state.booked.has(ev.id) ? " by-agent" : ""}` },
+      h("span", { class: "when", text: `${hm(start)}–${hm(end)}` }), h("span", { class: "what", text: ev.summary })));
+  }
+  $("cal-empty").hidden = cal.length > 0;
+
+  const sentBox = $("sent"); sentBox.replaceChildren();
+  for (const m of sent) {
+    sentBox.append(h("li", { class: "item" }, h("details", { class: "mail" },
+      h("summary", {}, h("div", {}, h("b", { text: m.subject }), m.has_invite ? h("span", { class: "badge", text: "invite attached" }) : null,
+                                     m.kind === "drafts" ? h("span", { class: "badge", text: "draft" }) : null),
+                       h("div", { class: "meta", text: `to ${m.to}` })),
+      h("pre", { text: m.body }))));
+  }
+  $("sent-empty").hidden = sent.length > 0;
+  $("sent-count").textContent = sent.length ? String(sent.length) : "";
+}
+
+async function decide(ev, id, verb) {
+  ev.target.disabled = true;
+  try { await api(`/api/approvals/${encodeURIComponent(id)}/${verb}`, { method: "POST", body: "{}" });
+        toast(verb === "approve" ? "Approved and run" : "Rejected"); }
+  catch (err) { toast(err.message); }
+  refreshPanels(); refreshStatus();
+}
+
+$("stop").addEventListener("click", async () => {
+  const stopping = $("stop").dataset.mode !== "resume";
+  try {
+    if (stopping) {
+      const r = await api("/api/kill-switch/engage", { method: "POST", body: JSON.stringify({ reason: "Stopped from the dashboard" }) });
+      toast(`Agent stopped. ${r.cancelled_actions} pending action${r.cancelled_actions === 1 ? "" : "s"} cancelled.`);
+    } else {
+      await api("/api/kill-switch/reset", { method: "POST" });
+      toast("Agent can run again. Restart the watcher if it exited.");
+    }
+  } catch (err) { toast(err.message); }
+  refreshStatus(); refreshPanels();
+});
+
+const sampleCache = new Map();
+function renderSamplePreview(e) {
+  const pre = $("sample-preview-body");
+  if (!e) { pre.textContent = "No sample selected."; return; }
+  pre.textContent = [
+    e.sender ? `From: ${e.sender}` : "",
+    e.to ? `To: ${e.to}` : "",
+    e.subject ? `Subject: ${e.subject}` : "",
+    e.date ? `Date: ${e.date}` : "",
+    "",
+    e.body || "(empty body)",
+  ].filter((line, idx) => line !== "" || idx === 4).join("\n").trim();
+}
+async function loadSamplePreview() {
+  const id = $("sample").value;
+  if (!id) { renderSamplePreview(null); return; }
+  if (sampleCache.has(id)) { renderSamplePreview(sampleCache.get(id)); return; }
+  $("sample-preview-body").textContent = "Loading...";
+  try {
+    const e = await api(`/api/sandbox/sample?sample_id=${encodeURIComponent(id)}`);
+    sampleCache.set(id, e);
+    renderSamplePreview(e);
+  } catch (err) { $("sample-preview-body").textContent = `Could not load preview: ${err.message}`; }
+}
+async function loadSamples() {
+  const samples = await api("/api/sandbox/samples").catch(() => []);
+  sampleCache.clear();
+  for (const s of samples) sampleCache.set(s.id, s);
+  const sel = $("sample"); sel.replaceChildren();
+  for (const group of [...new Set(samples.map(s => s.group))]) {
+    sel.append(h("optgroup", { label: group }, samples.filter(s => s.group === group).map(s => h("option", { value: s.id, text: s.name }))));
+  }
+  loadSamplePreview();
+}
+$("sample").addEventListener("change", loadSamplePreview);
+$("sample-preview").addEventListener("toggle", () => { if ($("sample-preview").open) loadSamplePreview(); });
+$("tab-samples").addEventListener("click", () => {
+  $("tab-samples").setAttribute("aria-selected", "true");
+  $("tab-custom").setAttribute("aria-selected", "false");
+  $("pane-samples").hidden = false;
+  $("pane-custom").hidden = true;
+});
+$("tab-custom").addEventListener("click", () => {
+  $("tab-samples").setAttribute("aria-selected", "false");
+  $("tab-custom").setAttribute("aria-selected", "true");
+  $("pane-samples").hidden = true;
+  $("pane-custom").hidden = false;
+});
+$("drop").addEventListener("click", async () => {
+  try { const r = await api("/api/sandbox/drop", { method: "POST", body: JSON.stringify({ sample_id: $("sample").value }) });
+        toast(`Dropped ${r.dropped} into the inbox`); }
+  catch (err) { toast(err.message); }
+});
+let customImage = null;
+const IMAGE_HINT = "Optional. PNG, JPEG, WebP or GIF, up to 2 MB.";
+function clearImage() { customImage = null; $("custom-image").value = ""; $("custom-image-name").textContent = IMAGE_HINT; }
+$("custom-image").addEventListener("change", () => {
+  const f = $("custom-image").files[0];
+  if (!f) { clearImage(); return; }
+  if (f.size > 2 * 1024 * 1024) { clearImage(); toast("Images must be 2 MB or smaller."); return; }
+  const reader = new FileReader();
+  reader.onload = () => { customImage = { name: f.name, data: String(reader.result) }; $("custom-image-name").textContent = `Attached: ${f.name}`; };
+  reader.onerror = () => { clearImage(); toast("That image could not be read."); };
+  reader.readAsDataURL(f);
+});
+$("drop-custom").addEventListener("click", async () => {
+  try {
+    const r = await api("/api/sandbox/custom", {
+      method: "POST",
+      body: JSON.stringify({
+        sender: $("custom-from").value,
+        subject: $("custom-subject").value,
+        body: $("custom-body").value,
+        image_name: customImage ? customImage.name : null,
+        image_base64: customImage ? customImage.data : null,
+      }),
+    });
+    $("custom-subject").value = "";
+    $("custom-body").value = "";
+    clearImage();
+    toast(`Dropped ${r.dropped} into the inbox${r.image ? ` with ${r.image}` : ""}`);
+  } catch (err) { toast(err.message); }
+});
+$("cycle").addEventListener("click", async () => {
+  try { await api("/api/agent/cycle", { method: "POST" }); toast("Cycle started"); }
+  catch (err) { toast(err.message); }
+});
+
+// ---------- live feed ----------
+let panelTimer = null, renderTimer = null;
+function schedule() {
+  if (!renderTimer) renderTimer = setTimeout(() => { renderTimer = null; renderLanes(); renderRaw(); renderSummary(); }, 120);
+  if (!panelTimer) panelTimer = setTimeout(() => { panelTimer = null; refreshPanels(); refreshStatus(); }, 700);
+}
+function connect() {
+  const es = new EventSource("/api/trace/stream");
+  es.onmessage = (msg) => { try { ingest(JSON.parse(msg.data)); schedule(); } catch (_) { /* ignore bad line */ } };
+  es.onerror = () => { $("state-text").textContent = "Reconnecting"; };
+}
+
+refreshStatus().then(() => { loadSamples(); refreshPanels(); connect(); });
+setInterval(refreshStatus, 4000);
+setInterval(refreshPanels, 8000);
+</script>
+</body>
+</html>

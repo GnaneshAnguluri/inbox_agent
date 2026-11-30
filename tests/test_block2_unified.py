@@ -1,10 +1,10 @@
 from unittest.mock import MagicMock
 
-from app.agent.analyzer import EmailAnalysis, analyze_email
-from app.agent.llm import LLMProvider
-from app.agent.orchestrator import AgentOrchestrator
-from app.agent.tools import ToolRegistry
-from app.memory.database import Database
+from src.agent.analyzer import EmailAnalysis, analyze_email
+from src.agent.llm import LLMProvider
+from src.agent.orchestrator import AgentOrchestrator
+from src.agent.tools import ToolRegistry
+from src.memory.database import Database
 
 
 class CountingUnifiedLLM(LLMProvider):

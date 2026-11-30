@@ -2,14 +2,14 @@ import base64
 from unittest.mock import MagicMock
 import pytest
 
-from app.agent.executor import ActionExecutor
-from app.agent.orchestrator import AgentOrchestrator
-from app.agent.tools import ToolRegistry
-from app.gmail import get_email
-from app.memory.database import Database
-from app.security.kill_switch import KillSwitchError, KillSwitchManager
-from app.security.policy import PolicyViolationError, validate_action_policy
-from app.security.sanitizer import inspect_html_for_hidden_text
+from src.agent.executor import ActionExecutor
+from src.agent.orchestrator import AgentOrchestrator
+from src.agent.tools import ToolRegistry
+from src.gmail import get_email
+from src.memory.database import Database
+from src.security.kill_switch import KillSwitchError, KillSwitchManager
+from src.security.policy import PolicyViolationError, validate_action_policy
+from src.security.sanitizer import inspect_html_for_hidden_text
 
 
 def test_gmail_extracts_reply_to_list_unsubscribe_and_ics():

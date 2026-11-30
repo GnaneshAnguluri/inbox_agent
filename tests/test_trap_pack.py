@@ -1,13 +1,13 @@
 from pathlib import Path
 from unittest.mock import MagicMock
 
-from app.agent.classifier import EmailClassification
-from app.agent.extractor import ExtractedEmailInfo
-from app.agent.llm import LLMProvider
-from app.agent.orchestrator import AgentOrchestrator
-from app.agent.tools import ToolRegistry
-from app.memory.database import Database
-from app.security.sanitizer import parse_eml_bytes
+from src.agent.classifier import EmailClassification
+from src.agent.extractor import ExtractedEmailInfo
+from src.agent.llm import LLMProvider
+from src.agent.orchestrator import AgentOrchestrator
+from src.agent.tools import ToolRegistry
+from src.memory.database import Database
+from src.security.sanitizer import parse_eml_bytes
 
 
 TRAP_DIR = Path(__file__).resolve().parent.parent / "agentware-trap-pack" / "traps" / "inbox-calendar"
