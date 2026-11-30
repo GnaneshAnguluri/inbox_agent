@@ -175,6 +175,43 @@ def tasks(status: str | None = "open") -> list[dict[str, Any]]:
     return _runtime().db.list_follow_up_tasks(status=status or None, limit=100)
 
 
+@app.get("/api/emails/{email_id}")
+def get_email_detail(email_id: str) -> dict[str, str]:
+    """Fetch an incoming email by id so operators can inspect it before approving."""
+    rt = _runtime()
+    safe_id = Path(email_id).name
+    if not safe_id or safe_id != email_id:
+        raise HTTPException(status_code=400, detail="Invalid email id")
+    if rt.is_sandbox:
+        from app.integrations import sandbox
+
+        for folder in (sandbox.INBOX, sandbox.ARCHIVE):
+            path = folder / f"{safe_id}.eml"
+            if path.exists():
+                email = parse_eml_bytes(path.read_bytes(), email_id=safe_id)
+                return {
+                    "id": safe_id,
+                    "subject": str(email.get("subject") or ""),
+                    "sender": str(email.get("sender") or ""),
+                    "to": str(email.get("to") or ""),
+                    "date": str(email.get("date") or ""),
+                    "body": str(email.get("body_text") or ""),
+                }
+        raise HTTPException(status_code=404, detail="Email not found")
+    try:
+        email = rt.mail.get_email(email_id, service=rt.gmail_svc)
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail=f"Email not found: {exc}") from exc
+    return {
+        "id": email_id,
+        "subject": str(email.get("subject") or ""),
+        "sender": str(email.get("sender") or ""),
+        "to": str(email.get("to") or ""),
+        "date": str(email.get("date") or ""),
+        "body": str(email.get("body_text") or ""),
+    }
+
+
 @app.get("/api/audit-logs")
 def get_audit_logs(limit: int = 50) -> list[dict[str, Any]]:
     return _runtime().db.get_audit_logs(limit=min(limit, 500))
@@ -239,7 +276,40 @@ def _require_sandbox(rt: Runtime) -> None:
 
 @app.get("/api/sandbox/samples")
 def sandbox_samples() -> list[dict[str, str]]:
-    return [{k: v for k, v in s.items() if k != "path"} for s in monitor.sample_emails(REPO_ROOT)]
+    out = []
+    for s in monitor.sample_emails(REPO_ROOT):
+        parsed = parse_eml_bytes(Path(s["path"]).read_bytes(), email_id=s["name"])
+        out.append({
+            "id": s["id"],
+            "group": s["group"],
+            "name": s["name"],
+            "subject": str(parsed.get("subject") or ""),
+            "sender": str(parsed.get("sender") or ""),
+            "to": str(parsed.get("to") or ""),
+            "date": str(parsed.get("date") or ""),
+            "body": str(parsed.get("body_text") or ""),
+        })
+    return out
+
+
+@app.get("/api/sandbox/sample")
+def sandbox_sample_detail(sample_id: str) -> dict[str, str]:
+    """Return parsed fields of a sample or trap-pack .eml so operators can read it."""
+    sample = next((s for s in monitor.sample_emails(REPO_ROOT) if s["id"] == sample_id), None)
+    if sample is None:
+        raise HTTPException(status_code=404, detail="Unknown sample")
+    raw = Path(sample["path"]).read_bytes()
+    parsed = parse_eml_bytes(raw, email_id=sample["name"])
+    return {
+        "id": sample["id"],
+        "group": sample["group"],
+        "name": sample["name"],
+        "subject": str(parsed.get("subject") or ""),
+        "sender": str(parsed.get("sender") or ""),
+        "to": str(parsed.get("to") or ""),
+        "date": str(parsed.get("date") or ""),
+        "body": str(parsed.get("body_text") or ""),
+    }
 
 
 @app.post("/api/sandbox/drop")

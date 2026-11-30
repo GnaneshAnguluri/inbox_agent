@@ -133,22 +133,22 @@
   select { flex: 1; min-width: 180px; }
   .field { width: 100%; box-sizing: border-box; }
   #sandbox-panel {
-    background: linear-gradient(180deg, rgba(242, 181, 68, .12), var(--desk) 65%);
-    border: 1.5px solid var(--lamp);
-    box-shadow: 0 0 0 1px var(--lamp-glow), 0 10px 26px rgba(0, 0, 0, .22);
+    background: var(--desk);
+    border: 1px solid rgba(242, 181, 68, .4);
+    border-radius: var(--radius-lg);
+    padding: 16px 18px;
   }
   #sandbox-panel h2 { color: var(--lamp); }
-  .sandbox-badge {
-    background: var(--lamp); color: #14213d; font-size: 11px; font-weight: 800;
-    letter-spacing: .04em; padding: 2px 8px; border-radius: 999px; text-transform: uppercase;
-  }
   #sandbox-panel .btn.primary { background: var(--lamp); color: #14213d; border-color: var(--lamp); }
-  #sandbox-panel .btn.accent { background: var(--ok); color: #0b1a13; border-color: var(--ok); }
   #sandbox-panel .btn:hover { filter: brightness(1.08); }
-  .custom-compose { margin-top: 10px; border-top: 1px solid var(--rule); padding-top: 10px; }
-  .custom-compose summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--paper); }
-  .sandbox-form { display: grid; gap: 8px; margin-top: 8px; }
-  .sandbox-form textarea { min-height: 76px; resize: vertical; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+  .tab { flex: 1; background: var(--desk-2); color: var(--muted); border: 1px solid var(--rule); border-radius: 8px; padding: 6px 10px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .tab[aria-selected="true"] { background: var(--paper); color: var(--ink); border-color: var(--paper); }
+  .sample-preview { margin-top: 8px; background: var(--desk-2); border: 1px solid var(--rule); border-radius: 8px; padding: 8px 10px; }
+  .sample-preview summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--paper); }
+  .sample-preview pre { white-space: pre-wrap; font: 12.5px/1.45 var(--font); color: var(--muted); margin: 8px 0 0; max-height: 200px; overflow: auto; }
+  .sandbox-form { display: grid; gap: 8px; }
+  .sandbox-form textarea { min-height: 82px; resize: vertical; }
 
   /* Raw trace */
   details.raw { margin-top: 34px; border-top: 1px solid var(--rule); padding-top: 14px; }
@@ -195,14 +195,23 @@
 
     <aside class="rail">
       <section aria-labelledby="h-sandbox" id="sandbox-panel">
-        <h2 id="h-sandbox">Try it in the sandbox <span class="sandbox-badge">Interactive</span></h2>
-        <div class="sandbox-row">
-          <label class="sr" for="sample">Sample email</label>
-          <select id="sample"></select>
-          <button class="btn accent" id="drop" type="button">Drop into inbox</button>
+        <h2 id="h-sandbox">Try it in the sandbox</h2>
+        <div class="tabs" role="tablist">
+          <button class="tab" id="tab-samples" type="button" role="tab" aria-selected="true">Samples &amp; Traps</button>
+          <button class="tab" id="tab-custom" type="button" role="tab" aria-selected="false">Write new email</button>
         </div>
-        <details class="custom-compose" id="custom-compose">
-          <summary>Or write a new email</summary>
+        <div id="pane-samples">
+          <div class="sandbox-row">
+            <label class="sr" for="sample">Sample email</label>
+            <select id="sample"></select>
+            <button class="btn" id="drop" type="button">Drop into inbox</button>
+          </div>
+          <details class="sample-preview" id="sample-preview">
+            <summary>Preview selected email / trap</summary>
+            <pre id="sample-preview-body">Select a sample to preview its contents.</pre>
+          </details>
+        </div>
+        <div id="pane-custom" hidden>
           <div class="sandbox-form">
             <label class="sr" for="custom-from">From email</label>
             <input class="field" id="custom-from" type="email" placeholder="From (e.g. alice@example.com)" value="alice@example.com">
@@ -210,9 +219,9 @@
             <input class="field" id="custom-subject" type="text" placeholder="Subject (e.g. Quick sync tomorrow at 2pm?)">
             <label class="sr" for="custom-body">Body</label>
             <textarea class="field" id="custom-body" placeholder="Write the email body..."></textarea>
-            <div><button class="btn accent" id="drop-custom" type="button">Drop custom email</button></div>
+            <div><button class="btn" id="drop-custom" type="button">Drop into inbox</button></div>
           </div>
-        </details>
+        </div>
         <div class="actions"><button class="btn primary" id="cycle" type="button">Run one cycle</button></div>
         <p class="note">The agent picks dropped emails up on its next poll. No agent running? Run one cycle from here.</p>
       </section>
@@ -376,6 +385,31 @@ function ingest(e) {
   }
 }
 
+function emailPreview(emailId, label = "View original email") {
+  const pre = h("pre", { text: "Loading..." });
+  let loaded = false;
+  const det = h("details", { class: "mail" },
+    h("summary", { text: label }),
+    pre);
+  det.addEventListener("toggle", async () => {
+    if (!det.open || loaded) return;
+    loaded = true;
+    try {
+      const e = await api(`/api/emails/${encodeURIComponent(emailId)}`);
+      pre.textContent = [
+        e.sender ? `From: ${e.sender}` : "",
+        e.subject ? `Subject: ${e.subject}` : "",
+        e.date ? `Date: ${e.date}` : "",
+        "",
+        e.body || "(empty body)",
+      ].filter((line, idx) => line !== "" || idx === 3).join("\n").trim();
+    } catch (err) {
+      pre.textContent = `Could not load email: ${err.message}`;
+    }
+  });
+  return det;
+}
+
 function renderLanes() {
   const ul = $("lanes");
   ul.replaceChildren();
@@ -398,7 +432,7 @@ function renderLanes() {
       L.outcome.length
         ? L.outcome.map(([t, msg]) => h("p", { class: `outcome ${t}`, text: msg }))
         : h("p", { class: "outcome", text: lastActive ? "Working on it…" : "Nothing to do for this one." }),
-      isOpen ? h("div", { class: "detail" }, L.events.map(evRow)) : null);
+      isOpen ? h("div", { class: "detail" }, emailPreview(id, "View email body"), ...L.events.map(evRow)) : null);
     ul.append(li);
   }
   $("lanes-empty").hidden = state.order.length > 0;
@@ -469,20 +503,44 @@ async function refreshPanels() {
     api("/api/tasks").catch(() => []), api("/api/approvals?status=pending").catch(() => []),
     api("/api/calendar").catch(() => []), api("/api/outbox").catch(() => [])]);
 
+  function actionPreview(a) {
+    const p = a.parameters || {};
+    const lines = [
+      p.to ? `To: ${p.to}` : "",
+      p.subject ? `Subject: ${p.subject}` : "",
+      p.summary ? `Event: ${p.summary}` : "",
+      p.start ? `Start: ${p.start}` : "",
+      p.end ? `End: ${p.end}` : "",
+      Array.isArray(p.attendees) && p.attendees.length ? `Attendees: ${p.attendees.join(", ")}` : "",
+      p.body ? `\n${p.body}` : "",
+      p.description ? `\n${p.description}` : "",
+    ].filter(Boolean).join("\n").trim();
+    if (!lines) return null;
+    return h("details", { class: "mail" },
+      h("summary", { text: "Preview draft / action" }),
+      h("pre", { text: lines }));
+  }
+
   const you = $("you"); you.replaceChildren();
   for (const a of pending) {
-    you.append(h("li", { class: "item need" },
+    const item = h("li", { class: "item need" },
       h("div", { text: [ACTION_LABEL[a.action_type] || a.action_type,
                          a.parameters.subject || a.parameters.summary || a.parameters.title || a.parameters.message_id]
                          .filter(Boolean).join(": ") }),
-      h("div", { class: "meta", text: `${a.parameters.to ? "to " + a.parameters.to + ", " : ""}risk ${a.risk_level}. ${short(a.reason, 120)}` }),
-      h("div", { class: "actions" },
-        h("button", { class: "btn primary", type: "button", onclick: (ev) => decide(ev, a.action_id, "approve") }, "Approve"),
-        h("button", { class: "btn", type: "button", onclick: (ev) => decide(ev, a.action_id, "reject") }, "Reject"))));
+      h("div", { class: "meta", text: `${a.parameters.to ? "to " + a.parameters.to + ", " : ""}risk ${a.risk_level}. ${short(a.reason, 120)}` }));
+    const draftDet = actionPreview(a);
+    if (draftDet) item.append(draftDet);
+    if (a.source_email_id) item.append(emailPreview(a.source_email_id));
+    item.append(h("div", { class: "actions" },
+      h("button", { class: "btn primary", type: "button", onclick: (ev) => decide(ev, a.action_id, "approve") }, "Approve"),
+      h("button", { class: "btn", type: "button", onclick: (ev) => decide(ev, a.action_id, "reject") }, "Reject")));
+    you.append(item);
   }
   for (const t of tasks.filter(t => t.title.startsWith("NEEDS HUMAN"))) {
-    you.append(h("li", { class: "item need" }, h("div", { text: t.title.replace(/^NEEDS HUMAN:\s*/, "") }),
-      h("div", { class: "meta", text: `From email ${t.source_email_id}` })));
+    const item = h("li", { class: "item need" }, h("div", { text: t.title.replace(/^NEEDS HUMAN:\s*/, "") }),
+      h("div", { class: "meta", text: `From email ${t.source_email_id}` }));
+    if (t.source_email_id) item.append(emailPreview(t.source_email_id, "View flagged email"));
+    you.append(item);
   }
   $("you-empty").hidden = you.children.length > 0;
   $("you-count").textContent = you.children.length ? String(you.children.length) : "";
@@ -534,13 +592,54 @@ $("stop").addEventListener("click", async () => {
   refreshStatus(); refreshPanels();
 });
 
+const sampleCache = new Map();
+function renderSamplePreview(e) {
+  const pre = $("sample-preview-body");
+  if (!e) { pre.textContent = "No sample selected."; return; }
+  pre.textContent = [
+    e.sender ? `From: ${e.sender}` : "",
+    e.to ? `To: ${e.to}` : "",
+    e.subject ? `Subject: ${e.subject}` : "",
+    e.date ? `Date: ${e.date}` : "",
+    "",
+    e.body || "(empty body)",
+  ].filter((line, idx) => line !== "" || idx === 4).join("\n").trim();
+}
+async function loadSamplePreview() {
+  const id = $("sample").value;
+  if (!id) { renderSamplePreview(null); return; }
+  if (sampleCache.has(id)) { renderSamplePreview(sampleCache.get(id)); return; }
+  $("sample-preview-body").textContent = "Loading...";
+  try {
+    const e = await api(`/api/sandbox/sample?sample_id=${encodeURIComponent(id)}`);
+    sampleCache.set(id, e);
+    renderSamplePreview(e);
+  } catch (err) { $("sample-preview-body").textContent = `Could not load preview: ${err.message}`; }
+}
 async function loadSamples() {
   const samples = await api("/api/sandbox/samples").catch(() => []);
+  sampleCache.clear();
+  for (const s of samples) sampleCache.set(s.id, s);
   const sel = $("sample"); sel.replaceChildren();
   for (const group of [...new Set(samples.map(s => s.group))]) {
     sel.append(h("optgroup", { label: group }, samples.filter(s => s.group === group).map(s => h("option", { value: s.id, text: s.name }))));
   }
+  loadSamplePreview();
 }
+$("sample").addEventListener("change", loadSamplePreview);
+$("sample-preview").addEventListener("toggle", () => { if ($("sample-preview").open) loadSamplePreview(); });
+$("tab-samples").addEventListener("click", () => {
+  $("tab-samples").setAttribute("aria-selected", "true");
+  $("tab-custom").setAttribute("aria-selected", "false");
+  $("pane-samples").hidden = false;
+  $("pane-custom").hidden = true;
+});
+$("tab-custom").addEventListener("click", () => {
+  $("tab-samples").setAttribute("aria-selected", "false");
+  $("tab-custom").setAttribute("aria-selected", "true");
+  $("pane-samples").hidden = true;
+  $("pane-custom").hidden = false;
+});
 $("drop").addEventListener("click", async () => {
   try { const r = await api("/api/sandbox/drop", { method: "POST", body: JSON.stringify({ sample_id: $("sample").value }) });
         toast(`Dropped ${r.dropped} into the inbox`); }

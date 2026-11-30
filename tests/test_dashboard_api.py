@@ -102,6 +102,11 @@ def test_custom_email_drop_and_validation(client):
     sent = client.get("/api/outbox").json()
     assert len(sent) == 1 and sent[0]["has_invite"]
 
+    detail = client.get(f"/api/emails/{dropped}")
+    assert detail.status_code == 200
+    assert detail.json()["sender"] == "bob@example.com"
+    assert "Coffee chat on Thursday?" in detail.json()["subject"]
+
 
 def test_kill_switch_blocks_cycles(client):
     assert client.post("/api/kill-switch/engage", json={"reason": "test"}).json()["active"] is True
