@@ -4,7 +4,7 @@ It reads every meeting request, checks your calendar, books free slots inside wo
 
 **Track:** Inbox & Calendar | **Model:** `gemini-3.5-flash-lite` | **License:** MIT
 
-**Live demo (sandbox, no login):** https://inbox-agent-nz65.onrender.com. Drop a sample or a trap email, or write your own, and watch the agent handle it. The free instance sleeps when idle, so the first load can take about a minute.
+**Live demo (sandbox, no login):** https://inbox-agent-nz65.onrender.com. Drop a sample or a trap email, or write your own (an image attachment is optional), and watch the agent handle it. The free instance sleeps when idle, so the first load can take about a minute.
 
 ---
 

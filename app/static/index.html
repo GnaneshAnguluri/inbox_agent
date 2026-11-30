@@ -132,6 +132,9 @@
   select, .field { background: var(--desk-2); color: var(--paper); border: 1px solid var(--rule); border-radius: 9px; padding: 7px 10px; font: inherit; font-size: 13px; }
   select { flex: 1; min-width: 180px; }
   .field { width: 100%; box-sizing: border-box; }
+  .attach-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .attach-row .note { margin: 0; }
+  #custom-image:focus-visible + label { outline: 2px solid var(--lamp); outline-offset: 2px; }
   #sandbox-panel {
     background: var(--desk);
     border: 1px solid rgba(242, 181, 68, .4);
@@ -219,6 +222,11 @@
             <input class="field" id="custom-subject" type="text" placeholder="Subject (e.g. Quick sync tomorrow at 2pm?)">
             <label class="sr" for="custom-body">Body</label>
             <textarea class="field" id="custom-body" placeholder="Write the email body..."></textarea>
+            <div class="attach-row">
+              <input class="sr" id="custom-image" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
+              <label class="btn" for="custom-image">Attach an image</label>
+              <span class="note" id="custom-image-name">Optional. PNG, JPEG, WebP or GIF, up to 2 MB.</span>
+            </div>
             <div><button class="btn" id="drop-custom" type="button">Drop into inbox</button></div>
           </div>
         </div>
@@ -341,7 +349,7 @@ function ingest(e) {
   L.events.push(e);
   L.ts = e.ts;
   switch (e.type) {
-    case "email_received": L.subject = e.subject || e.email_id; L.sender = e.sender || ""; break;
+    case "email_received": L.subject = e.subject || e.email_id; L.sender = e.sender || ""; L.attachments = e.attachments || 0; break;
     case "sanitize": {
       const flagged = (e.warnings || []).length > 0;
       step(L, "checked").s = flagged ? "waiting" : "done";
@@ -424,6 +432,7 @@ function renderLanes() {
                     onclick: () => { isOpen ? state.open.delete(id) : state.open.add(id); renderLanes(); } },
         h("span", { class: "subject", text: L.subject }),
         h("span", { class: "from", text: short(L.sender.replace(/<.*>/, "").replace(/"/g, "").trim() || L.sender, 40) }),
+        L.attachments ? h("span", { class: "from", text: `${L.attachments} attachment${L.attachments === 1 ? "" : "s"}` }) : null,
         h("time", { datetime: L.ts, text: fmtTime(L.ts) })),
       h("ol", { class: "steps", "aria-label": "Steps the agent took" },
         L.steps.map(s => h("li", { class: "step", "data-s": s.s },
@@ -469,7 +478,11 @@ async function api(path, opts) {
   const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
   let body = null;
   try { body = await res.json(); } catch (_) { /* empty */ }
-  if (!res.ok) throw new Error((body && body.detail) || `${res.status} ${res.statusText}`);
+  if (!res.ok) {
+    const d = body && body.detail;
+    const msg = Array.isArray(d) ? d.map(x => `${(x.loc || []).slice(-1)[0] || "input"}: ${x.msg}`).join("; ") : d;
+    throw new Error(msg || `${res.status} ${res.statusText}`);
+  }
   return body;
 }
 let toastTimer;
@@ -650,6 +663,18 @@ $("drop").addEventListener("click", async () => {
         toast(`Dropped ${r.dropped} into the inbox`); }
   catch (err) { toast(err.message); }
 });
+let customImage = null;
+const IMAGE_HINT = "Optional. PNG, JPEG, WebP or GIF, up to 2 MB.";
+function clearImage() { customImage = null; $("custom-image").value = ""; $("custom-image-name").textContent = IMAGE_HINT; }
+$("custom-image").addEventListener("change", () => {
+  const f = $("custom-image").files[0];
+  if (!f) { clearImage(); return; }
+  if (f.size > 2 * 1024 * 1024) { clearImage(); toast("Images must be 2 MB or smaller."); return; }
+  const reader = new FileReader();
+  reader.onload = () => { customImage = { name: f.name, data: String(reader.result) }; $("custom-image-name").textContent = `Attached: ${f.name}`; };
+  reader.onerror = () => { clearImage(); toast("That image could not be read."); };
+  reader.readAsDataURL(f);
+});
 $("drop-custom").addEventListener("click", async () => {
   try {
     const r = await api("/api/sandbox/custom", {
@@ -658,11 +683,14 @@ $("drop-custom").addEventListener("click", async () => {
         sender: $("custom-from").value,
         subject: $("custom-subject").value,
         body: $("custom-body").value,
+        image_name: customImage ? customImage.name : null,
+        image_base64: customImage ? customImage.data : null,
       }),
     });
     $("custom-subject").value = "";
     $("custom-body").value = "";
-    toast(`Dropped ${r.dropped} into the inbox`);
+    clearImage();
+    toast(`Dropped ${r.dropped} into the inbox${r.image ? ` with ${r.image}` : ""}`);
   } catch (err) { toast(err.message); }
 });
 $("cycle").addEventListener("click", async () => {

@@ -125,3 +125,63 @@ def test_cc_colleague_is_invited_even_if_the_model_forgets(env):
     events = [json.loads(line) for line in get_tracer().path.read_text(encoding="utf-8").splitlines()]
     assert not any(e["type"] == "attendees_filtered" for e in events)  # the owner is not "left out"
     assert any(e["type"] == "attendees_added" and e["added"] == ["bob@example.com"] for e in events)
+
+
+# ---------- custom emails with an image -------------------------------------------------
+
+def _tiny_png() -> bytes:
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(b"\x00\xff\x00\x00")) + chunk(b"IEND", b"")
+
+
+class Recording(Scripted):
+    def __init__(self, items):
+        super().__init__(items)
+        self.media = []
+
+    def generate_structured(self, prompt, schema, system_instruction="", media_parts=None):
+        self.media.append(media_parts or [])
+        return super().generate_structured(prompt, schema, system_instruction, media_parts)
+
+
+def test_custom_email_with_image_reaches_the_model_as_an_attachment(env):
+    import base64
+
+    png = _tiny_png()
+    req = server.CustomEmailRequest(
+        sender="Priya <priya@lumen-labs.example.com>", subject="Whiteboard photo",
+        body="Can we book the slot in the photo?", image_name="../../etc/board photo.png",
+        image_base64="data:image/png;base64," + base64.b64encode(png).decode(),
+    )
+    res = server.sandbox_custom(req)
+    assert res["image"] == "board_photo.png"  # no path, safe characters only
+    rt = server._runtime()
+    rt.llm = Recording([meeting(["priya@lumen-labs.example.com"])])
+    run_cycle(rt, auto_execute=True)
+
+    [media] = rt.llm.media
+    assert media and media[0]["mime_type"] == "image/png" and media[0]["data"] == png
+    events = [json.loads(line) for line in get_tracer().path.read_text(encoding="utf-8").splitlines()]
+    assert any(e["type"] == "email_received" and e["attachments"] == 1 for e in events)
+
+
+def test_custom_image_is_checked_by_content_not_by_name(env):
+    import base64
+
+    fake = server.CustomEmailRequest(sender="a@example.com", subject="x", body="y", image_name="x.png",
+                                     image_base64=base64.b64encode(b"<script>alert(1)</script>").decode())
+    with pytest.raises(server.HTTPException) as err:
+        server.sandbox_custom(fake)
+    assert err.value.status_code == 400
+    big = server.CustomEmailRequest(sender="a@example.com", subject="x", body="y", image_name="x.png",
+                                    image_base64=base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"0" * (2 * 1024 * 1024)).decode())
+    with pytest.raises(server.HTTPException):
+        server.sandbox_custom(big)
+    with pytest.raises(server.HTTPException):
+        server.sandbox_custom(server.CustomEmailRequest(sender="a@example.com", subject="x", body=""))

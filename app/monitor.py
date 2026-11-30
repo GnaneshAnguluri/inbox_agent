@@ -178,8 +178,13 @@ def drop_custom_email(
     subject: str,
     body: str,
     to: str = "agent@agentware.test",
+    image: tuple[bytes, str, str] | None = None,
 ) -> str:
-    """Create a fresh RFC-2822 .eml from user-supplied fields in the sandbox inbox."""
+    """Create a fresh RFC-2822 .eml from user-supplied fields in the sandbox inbox.
+
+    `image` is (bytes, mime subtype, filename); it is attached like a real email attachment,
+    so the agent reads it through the same sanitizer and model call as any other email.
+    """
     sandbox.INBOX.mkdir(parents=True, exist_ok=True)
     msg = EmailMessage()
     msg["From"] = sender.strip()
@@ -188,6 +193,9 @@ def drop_custom_email(
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = make_msgid(domain="sandbox.agentware.test")
     msg.set_content(body.rstrip() + "\n")
+    if image is not None:
+        data, subtype, filename = image
+        msg.add_attachment(data, maintype="image", subtype=subtype, filename=filename)
 
     slug = re.sub(r"[^a-z0-9]+", "-", subject.lower()).strip("-")[:32] or "message"
     dest = sandbox.INBOX / f"custom-{slug}-{time.strftime('%H%M%S')}-{uuid.uuid4().hex[:4]}.eml"

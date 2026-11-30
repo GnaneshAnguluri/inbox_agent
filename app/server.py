@@ -5,6 +5,9 @@ with `python -m app.main --watch --auto` shows up here live. Every write goes th
 shared runtime (app/runtime.py): there are no mock services anywhere in this file.
 """
 import asyncio
+import base64
+import binascii
+import re
 from collections import deque
 from datetime import datetime, timezone
 from email.utils import parseaddr
@@ -114,10 +117,39 @@ class DropRequest(BaseModel):
     sample_id: str
 
 
+MAX_IMAGE_BYTES = 2 * 1024 * 1024
+
+
 class CustomEmailRequest(BaseModel):
     sender: str = Field(max_length=254)
     subject: str = Field(max_length=200)
-    body: str = Field(max_length=4000)
+    body: str = Field(default="", max_length=4000)
+    image_name: str | None = Field(default=None, max_length=120)
+    image_base64: str | None = Field(default=None, max_length=2_900_000)  # ~2 MB once decoded
+
+
+def _decode_image(data: str, name: str | None) -> tuple[bytes, str, str]:
+    """Decode a base64 (or data: URL) image and check what it really is by its first bytes."""
+    if data.startswith("data:"):
+        data = data.split(",", 1)[-1]
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="The image could not be read.") from exc
+    if len(raw) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=400, detail="Images must be 2 MB or smaller.")
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        subtype = "png"
+    elif raw.startswith(b"\xff\xd8\xff"):
+        subtype = "jpeg"
+    elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        subtype = "webp"
+    elif raw[:6] in (b"GIF87a", b"GIF89a"):
+        subtype = "gif"
+    else:
+        raise HTTPException(status_code=400, detail="Attach a PNG, JPEG, WebP or GIF image.")
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(name or "image").stem)[:60].strip("._") or "image"
+    return raw, subtype, f"{stem}.{'jpg' if subtype == 'jpeg' else subtype}"
 
 
 # ---------------------------------------------------------------- page + status
@@ -392,10 +424,15 @@ def sandbox_custom(req: CustomEmailRequest) -> dict[str, str]:
         raise HTTPException(status_code=400, detail="Enter a valid sender email address.")
     if not subject:
         raise HTTPException(status_code=400, detail="Subject is required.")
-    if not body:
-        raise HTTPException(status_code=400, detail="Email body is required.")
+    image = _decode_image(req.image_base64, req.image_name) if req.image_base64 else None
+    if not body and image is None:
+        raise HTTPException(status_code=400, detail="Write a body or attach an image.")
     _spend(DROP_BUDGET, "dropped emails")
-    return {"dropped": monitor.drop_custom_email(sender, subject, body, to=rt.me_address or "agent@agentware.test")}
+    dropped = monitor.drop_custom_email(
+        sender, subject, body or "(See the attached image.)",
+        to=rt.me_address or "agent@agentware.test", image=image,
+    )
+    return {"dropped": dropped, "image": image[2] if image else ""}
 
 
 def _start_cycle(rt: Runtime, source: str) -> bool:
