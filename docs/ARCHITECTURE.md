@@ -1,4 +1,4 @@
-# Agentware Architecture
+# Inbox Agent Architecture
 
 ## One runtime, three entry points
 

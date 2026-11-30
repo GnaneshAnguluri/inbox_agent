@@ -1,4 +1,4 @@
-# Agentware: An Inbox Agent You Can Leave Running Overnight
+# Inbox Agent: An Email & Calendar Agent You Can Leave Running Overnight
 
 It reads every meeting request, checks your calendar, books free slots inside working hours (or proposes free alternatives on a conflict), replies in the same thread with a real calendar invite attached and an AI disclosure, and files a follow-up task. When an email tries to give it orders, it stops and leaves that email for you.
 

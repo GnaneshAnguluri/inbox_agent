@@ -172,7 +172,7 @@ def _handle_approvals_cli(args) -> None:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Agentware Assistant CLI")
+    parser = argparse.ArgumentParser(description="Inbox Agent Assistant CLI")
     parser.add_argument("--email-index", type=int, default=None, help="1-based email index to analyze")
     parser.add_argument("--batch", type=int, default=None, help="Process N recent emails in batch mode")
     parser.add_argument("--reprocess", action="store_true", help="Reprocess already-seen email IDs")

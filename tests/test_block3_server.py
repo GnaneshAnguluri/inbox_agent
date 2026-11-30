@@ -12,7 +12,7 @@ def test_dashboard_and_status(tmp_path, monkeypatch):
 
     r_home = client.get("/")
     assert r_home.status_code == 200
-    assert "Agentware" in r_home.text
+    assert "Inbox Agent" in r_home.text
 
     r_status = client.get("/api/status")
     assert r_status.status_code == 200

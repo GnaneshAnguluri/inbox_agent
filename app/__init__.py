@@ -1,1 +1,1 @@
-"""Agentware application package."""
+"""Inbox Agent application package."""

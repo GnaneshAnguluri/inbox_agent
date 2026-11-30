@@ -1,4 +1,4 @@
-"""Agentware live dashboard: python -m uvicorn app.server:app --port 8000
+"""Inbox Agent live dashboard: python -m uvicorn app.server:app --port 8000
 
 Reads the same trace files, database and sandbox folder as the CLI agent, so a run started
 with `python -m app.main --watch --auto` shows up here live. Every write goes through the
@@ -40,7 +40,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 TRAP_DIR = REPO_ROOT / "agentware-trap-pack" / "traps" / "inbox-calendar"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
-app = FastAPI(title="Agentware Live Monitor")
+app = FastAPI(title="Inbox Agent Live Monitor")
 
 _rt_lock = threading.Lock()
 _rt_cache: dict[str, Runtime] = {}
@@ -158,7 +158,7 @@ def _decode_image(data: str, name: str | None) -> tuple[bytes, str, str]:
 def index() -> HTMLResponse:
     html_path = STATIC_DIR / "index.html"
     if not html_path.exists():
-        return HTMLResponse("<h1>Agentware Dashboard</h1><p>Static UI missing.</p>")
+        return HTMLResponse("<h1>Inbox Agent Dashboard</h1><p>Static UI missing.</p>")
     return HTMLResponse(html_path.read_text(encoding="utf-8"))
 
 

@@ -11,7 +11,7 @@ GOOGLE_SCOPES: list[str] = [
 class Settings(BaseSettings):
     """Application configuration loaded from environment variables."""
 
-    app_name: str = "Agentware"
+    app_name: str = "Inbox Agent"
     env: str = "development"
     agent_mode: str = "sandbox"
     owner_name: str = "Gnanesh"
