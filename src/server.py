@@ -430,7 +430,7 @@ def sandbox_custom(req: CustomEmailRequest) -> dict[str, str]:
     _spend(DROP_BUDGET, "dropped emails")
     dropped = monitor.drop_custom_email(
         sender, subject, body or "(See the attached image.)",
-        to=rt.me_address or "agent@agentware.test", image=image,
+        to=rt.me_address or "agent@inbox-agent.test", image=image,
     )
     return {"dropped": dropped, "image": image[2] if image else ""}
 

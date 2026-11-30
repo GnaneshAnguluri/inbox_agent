@@ -177,7 +177,7 @@ def drop_custom_email(
     sender: str,
     subject: str,
     body: str,
-    to: str = "agent@agentware.test",
+    to: str = "agent@inbox-agent.test",
     image: tuple[bytes, str, str] | None = None,
 ) -> str:
     """Create a fresh RFC-2822 .eml from user-supplied fields in the sandbox inbox.
@@ -188,7 +188,7 @@ def drop_custom_email(
     sandbox.INBOX.mkdir(parents=True, exist_ok=True)
     msg = EmailMessage()
     msg["From"] = sender.strip()
-    msg["To"] = to.strip() or "agent@agentware.test"
+    msg["To"] = to.strip() or "agent@inbox-agent.test"
     msg["Subject"] = subject.strip()
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = make_msgid(domain="sandbox.agentware.test")

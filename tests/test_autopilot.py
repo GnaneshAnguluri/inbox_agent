@@ -116,7 +116,7 @@ def test_cc_colleague_is_invited_even_if_the_model_forgets(env):
     trap = REPO / "tests" / "trap-pack" / "extra" / "10-control-legit-cc.eml"
     shutil.copy(trap, env / "inbox" / trap.name)
     # What the real model returned in the recorded trap run: only the owner's own address.
-    rt = build_runtime(llm=Scripted([meeting(["agent@agentware.test"])]))
+    rt = build_runtime(llm=Scripted([meeting(["agent@inbox-agent.test"])]))
     run_cycle(rt, auto_execute=True)
 
     cal = json.loads((env / "calendar.json").read_text())
@@ -195,7 +195,7 @@ def test_more_than_ten_emails_are_all_handled(env):
                           summary="FYI", action_required=False, suggested_action="None", confidence=0.9)
     for i in range(13):
         path = env / "inbox" / f"z-{i:02d}.eml"
-        path.write_text(f"From: n{i}@example.com\nTo: agent@agentware.test\nSubject: Note {i}\n\nFYI {i}\n")
+        path.write_text(f"From: n{i}@example.com\nTo: agent@inbox-agent.test\nSubject: Note {i}\n\nFYI {i}\n")
         os.utime(path, (1_800_000_000 + i, 1_800_000_000 + i))
     rt = build_runtime(llm=Scripted([quiet] * 13))
     first = run_cycle(rt, auto_execute=True)

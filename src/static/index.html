@@ -515,7 +515,7 @@ async function refreshStatus() {
     const stop = $("stop");
     stop.dataset.mode = s.kill_switch_active ? "resume" : "stop";
     stop.textContent = s.kill_switch_active ? "Resume agent" : "Stop agent";
-    $("who").textContent = `Inbox and calendar agent for ${s.owner}`;
+    $("who").textContent = s.owner ? `Inbox and calendar agent for ${s.owner}` : "Inbox and calendar agent";
     $("chips").replaceChildren(h("span", { class: "chip", text: s.mode === "sandbox" ? "Sandbox" : "Live Gmail" }),
                                h("span", { class: "chip", text: s.llm_model }),
                                h("span", { class: "chip", text: s.me }));

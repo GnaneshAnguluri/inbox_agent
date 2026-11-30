@@ -263,7 +263,7 @@ def test_invite_policy_rejects_tampered_invites():
 def test_ics_is_valid_request():
     ics = build_ics({"uid": "u@agentware", "summary": "Q1; Review, final",
                      "start": "2026-12-03T11:00:00+05:30", "end": "2026-12-03T11:30:00+05:30"},
-                    organizer="agent@agentware.test", attendees=["alice@example.com"])
+                    organizer="agent@inbox-agent.test", attendees=["alice@example.com"])
     assert "DTSTART:20261203T053000Z" in ics and "SUMMARY:Q1\\; Review\\, final" in ics
     assert ics.endswith("END:VCALENDAR\r\n")
 

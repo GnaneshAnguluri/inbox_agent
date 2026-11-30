@@ -20,7 +20,7 @@ OUTBOX = ROOT / "outbox"
 DRAFTS = ROOT / "drafts"
 ARCHIVE = ROOT / "archive"
 CAL = ROOT / "calendar.json"
-AGENT_ADDRESS = "agent@agentware.test"
+AGENT_ADDRESS = "agent@inbox-agent.test"
 
 
 def reset_sandbox(empty: bool = False) -> None:

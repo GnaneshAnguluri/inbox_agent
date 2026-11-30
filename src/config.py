@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     app_name: str = "Inbox Agent"
     env: str = "development"
     agent_mode: str = "sandbox"
-    owner_name: str = "Gnanesh"
+    owner_name: str = ""
     log_level: str = "INFO"
     dry_run: bool = True
     database_path: str = "agentware.db"
