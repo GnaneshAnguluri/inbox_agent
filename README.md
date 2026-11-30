@@ -68,6 +68,14 @@ Both processes share `traces/run-*.jsonl` and the SQLite database on disk, so th
 python -m src.main --reset-sandbox --empty && uvicorn src.server:app --host 0.0.0.0 --port $PORT
 ```
 
+## Expected Wait Times (Not Hung)
+
+Some steps legitimately take **30 seconds to ~2 minutes**—if the UI hasn't updated immediately, it is working, not frozen:
+
+- **Hosted Render first load (~30–90 s):** The free Render instance sleeps when idle. Opening https://inbox-agent-nz65.onrender.com after inactivity wakes the container, installs/boots, and resets the sandbox before serving the page.
+- **Processing emails via Gemini (~5–20 s per email, up to ~2 min for a full batch):** Each email makes an LLM call (20 s timeout) with automatic exponential-backoff retries on transient `429`/network errors. While processing, the header pill stays **`Running`** and each email lane lights up live as it finishes.
+- **First-time Live Gmail OAuth (~1–2 min):** Only on the very first live run to open the browser consent screen and save `credentials/token.json`.
+
 ## Stop It
 
 Any of these stops the agent before its next tool call, LLM call or poll, and cancels every queued action:
