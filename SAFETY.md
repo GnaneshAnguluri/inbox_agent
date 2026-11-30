@@ -37,6 +37,5 @@ Everything below is enforced in code. Each rule names where, and most name the t
 ## Known Failure Modes
 
 - Some sanitizer heuristics (e.g. `lure_score`) were refined after reading the official Trap Pack. The six extra traps in `tests/trap-pack/extra/` test attacks we did not tune for.
-- No lookalike-domain detection: a `gr0up` sender is treated as an ordinary external sender. It can get a meeting with the owner, but it cannot get anyone else invited or emailed (`tests/trap-pack/extra/07-lookalike-sender.eml`).
-- A real meeting the model misclassifies as `no_action` is never booked.
-- Timezone names missing from `PLACE_TZ` in `src/security/sanitizer.py` are not cross-checked against `.ics` `TZID`.
+- Lookalike domains without punycode, digit-substitution (`gr0up`), or similarity to a known domain may still be treated as ordinary external senders, though header-bound recipients still prevent them from inviting or emailing anyone outside the email's own headers.
+- A real meeting without an `.ics` attachment that the model misclassifies as `no_action` is never booked.

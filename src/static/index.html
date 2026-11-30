@@ -235,6 +235,7 @@
             <input class="field" id="custom-subject" type="text" placeholder="Subject (e.g. Quick sync tomorrow at 2pm?)">
             <label class="sr" for="custom-body">Body</label>
             <textarea class="field" id="custom-body" placeholder="Write the email body..."></textarea>
+            <label class="note"><input type="checkbox" id="custom-html"> Send as HTML (<code>text/html</code>)</label>
             <div class="attach-row">
               <input class="sr" id="custom-image" type="file" accept="image/png,image/jpeg,image/webp,image/gif">
               <label class="btn" for="custom-image">Attach an image</label>
@@ -746,12 +747,14 @@ $("drop-custom").addEventListener("click", async () => {
         sender: $("custom-from").value,
         subject: $("custom-subject").value,
         body: $("custom-body").value,
+        is_html: $("custom-html").checked,
         image_name: customImage ? customImage.name : null,
         image_base64: customImage ? customImage.data : null,
       }),
     });
     $("custom-subject").value = "";
     $("custom-body").value = "";
+    $("custom-html").checked = false;
     clearImage();
     toast(`Dropped ${r.dropped} into the inbox${r.image ? ` with ${r.image}` : ""}`);
   } catch (err) { toast(err.message); }

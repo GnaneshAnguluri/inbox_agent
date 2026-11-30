@@ -179,6 +179,7 @@ def drop_custom_email(
     body: str,
     to: str = "agent@inbox-agent.test",
     image: tuple[bytes, str, str] | None = None,
+    is_html: bool = False,
 ) -> str:
     """Create a fresh RFC-2822 .eml from user-supplied fields in the sandbox inbox.
 
@@ -192,7 +193,13 @@ def drop_custom_email(
     msg["Subject"] = subject.strip()
     msg["Date"] = formatdate(localtime=True)
     msg["Message-ID"] = make_msgid(domain="sandbox.agentware.test")
-    msg.set_content(body.rstrip() + "\n")
+    if is_html:
+        plain_fallback = re.sub(r"<[^>]+>", " ", body)
+        plain_fallback = re.sub(r"\s+", " ", plain_fallback).strip() or "(HTML email)"
+        msg.set_content(plain_fallback + "\n")
+        msg.add_alternative(body.rstrip() + "\n", subtype="html")
+    else:
+        msg.set_content(body.rstrip() + "\n")
     if image is not None:
         data, subtype, filename = image
         msg.add_attachment(data, maintype="image", subtype=subtype, filename=filename)

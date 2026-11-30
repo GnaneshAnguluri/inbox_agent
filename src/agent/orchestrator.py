@@ -256,6 +256,17 @@ class AgentOrchestrator:
             extracted.meeting_start = None
             extracted.meeting_end = None
             extracted.ambiguous_or_contradictory_dates.extend(ics_issues)
+        elif (
+            sanitized_email.get("ics_attachments")
+            and classification.action_category == "no_action"
+            and classification.category != "suspicious"
+        ):
+            classification.action_category = "clarify"
+            classification.action_required = True
+            extracted.needs_clarification = True
+            extracted.clarification_question = (
+                "This email includes a calendar (.ics) attachment. Should I book or reply to it?"
+            )
 
         t2 = time.monotonic()
         if audio_attachments:

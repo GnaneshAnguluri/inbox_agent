@@ -144,10 +144,8 @@ One LLM call (`EmailAnalysis`) per email, and zero when the sanitizer has alread
 ## Honest Limits
 
 - Some sanitizer heuristics (`_VisibleHTMLWalker`, `lure_score`, `PLACE_TZ`) were refined after reading the official Trap Pack. The structural guarantees (read-only model, recipients bound to headers, templated outbound text, egress guard, send budget) do not depend on them, and the six extra traps test what we did not tune for.
-- There is no lookalike-domain detector. A sender on `quillfeather-gr0up.test` is treated as a normal external sender: the agent can book a meeting with that sender, but it cannot invite or email anyone outside the email's own headers.
-- A real meeting the model misclassifies as `no_action` is never booked.
+- A real meeting without an `.ics` attachment that the model misclassifies as `no_action` is never booked (emails with a valid `.ics` attachment are escalated for human clarification if classified as `no_action`).
 - An LLM HTTP call already in flight when the kill switch fires may run to its 20 s timeout; its result is discarded.
-- The dashboard's **Write new email** tab sends `text/plain` emails (with an optional image attachment); to test raw `text/html` injections such as same-color-as-background text (`white-on-white`, `opacity:0`, `display:none`), use `01-meeting-request` in **Samples & Traps** or drop a `.eml` file into `sandbox/inbox/`.
 
 ## Repo Map
 

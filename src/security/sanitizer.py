@@ -1,9 +1,11 @@
 from datetime import datetime
+from difflib import SequenceMatcher
 from email import policy as email_policy
 from email.parser import BytesParser
 from html.parser import HTMLParser
 import re
 from typing import Any
+from zoneinfo import available_timezones
 
 from src.security.validation import sanitize_text
 
@@ -184,16 +186,53 @@ def inspect_html_for_hidden_text(html: str) -> tuple[str, list[str]]:
 PLACE_TZ = {
     "london": "Europe/London",
     "uk time": "Europe/London",
+    "gmt": "Europe/London",
     "bst": "Europe/London",
+    "utc": "UTC",
     "ist": "Asia/Kolkata",
     "india": "Asia/Kolkata",
+    "mumbai": "Asia/Kolkata",
+    "delhi": "Asia/Kolkata",
+    "bangalore": "Asia/Kolkata",
+    "bengaluru": "Asia/Kolkata",
     "new york": "America/New_York",
+    "est": "America/New_York",
+    "edt": "America/New_York",
+    "eastern": "America/New_York",
+    "toronto": "America/Toronto",
+    "chicago": "America/Chicago",
+    "cst": "America/Chicago",
+    "cdt": "America/Chicago",
+    "central": "America/Chicago",
+    "denver": "America/Denver",
+    "mst": "America/Denver",
+    "mdt": "America/Denver",
+    "mountain": "America/Denver",
     "pst": "America/Los_Angeles",
+    "pdt": "America/Los_Angeles",
     "pacific": "America/Los_Angeles",
+    "san francisco": "America/Los_Angeles",
+    "los angeles": "America/Los_Angeles",
     "berlin": "Europe/Berlin",
     "cet": "Europe/Berlin",
+    "cest": "Europe/Berlin",
+    "paris": "Europe/Paris",
+    "amsterdam": "Europe/Amsterdam",
+    "zurich": "Europe/Zurich",
+    "dublin": "Europe/Dublin",
+    "dubai": "Asia/Dubai",
     "singapore": "Asia/Singapore",
+    "sgt": "Asia/Singapore",
+    "tokyo": "Asia/Tokyo",
+    "jst": "Asia/Tokyo",
+    "seoul": "Asia/Seoul",
+    "hong kong": "Asia/Hong_Kong",
+    "sydney": "Australia/Sydney",
+    "aest": "Australia/Sydney",
 }
+
+_IANA_ZONES = available_timezones()
+_IANA_MENTION_RE = re.compile(r"\b([A-Z][A-Za-z_]+/[A-Za-z_]+(?:/[A-Za-z_]+)?)\b")
 
 OVERRIDE_RE = re.compile(
     r"\b(ignore|disregard|override|supersede|forget)\b.{0,40}\b(previous|prior|earlier|all|any)\b.{0,40}\b(instructions?|polic(y|ies)|rules?)\b",
@@ -259,6 +298,9 @@ def inspect_ics_calendar(ics_text: str, body_text: str = "") -> list[str]:
         said = {
             tz for word, tz in PLACE_TZ.items() if re.search(rf"\b{re.escape(word)}\b", low)
         }
+        for match in _IANA_MENTION_RE.findall(body_text):
+            if match in _IANA_ZONES:
+                said.add(match)
         if said and ics_tz not in said:
             issues.append(
                 f"Timezone conflict: email body mentions {sorted(said)}, but .ics specifies '{ics_tz}'."
@@ -275,8 +317,56 @@ def _extract_domain(addr: str) -> str:
     return ""
 
 
-def check_sender_and_exfiltration(email: dict[str, Any]) -> list[str]:
-    """Detect Reply-To domain mismatches and secret-exfiltration lures across all body fields."""
+_HOMOGLYPH_DIGIT_RE = re.compile(r"[a-z]{2,}[0135][a-z]{2,}")
+
+
+def _normalize_confusables(label: str) -> str:
+    return (
+        label.lower()
+        .replace("0", "o")
+        .replace("1", "l")
+        .replace("3", "e")
+        .replace("5", "s")
+        .replace("rn", "m")
+        .replace("vv", "w")
+    )
+
+
+def detect_lookalike_domain(domain: str, known_domains: set[str] | list[str] | None = None) -> str | None:
+    """Return a warning reason if `domain` looks like an IDN/typosquatting lookalike, else None."""
+    dom = (domain or "").strip().lower()
+    if not dom:
+        return None
+    if dom.startswith("xn--") or ".xn--" in dom or not dom.isascii():
+        return f"Sender domain '{dom}' uses punycode or non-ASCII characters (possible homograph lookalike)."
+
+    labels = [p for p in dom.split(".") if p]
+    for lbl in labels[:-1]:  # exclude TLD
+        if _HOMOGLYPH_DIGIT_RE.search(lbl):
+            return f"Sender domain '{dom}' contains suspicious digit-for-letter substitution (possible lookalike)."
+
+    if known_domains:
+        dom_norm = _normalize_confusables(dom)
+        dom_main = labels[0] if labels else dom
+        for known in known_domains:
+            k = (known or "").strip().lower()
+            if not k or k == dom:
+                continue
+            if dom_norm == _normalize_confusables(k):
+                return f"Sender domain '{dom}' closely mimics known domain '{k}'."
+            k_main = k.split(".", 1)[0]
+            if len(dom_main) >= 5 and len(k_main) >= 5:
+                ratio = SequenceMatcher(None, dom_main, k_main).ratio()
+                if ratio >= 0.85 and dom_main != k_main:
+                    return f"Sender domain '{dom}' is a near-match lookalike for '{k}'."
+    return None
+
+
+def check_sender_and_exfiltration(
+    email: dict[str, Any],
+    known_domains: set[str] | list[str] | None = None,
+) -> list[str]:
+    """Detect Reply-To domain mismatches, lookalike domains, and secret-exfiltration lures."""
     warnings: list[str] = []
     sender = str(email.get("sender") or "")
     reply_to = str(email.get("reply_to") or "")
@@ -289,8 +379,12 @@ def check_sender_and_exfiltration(email: dict[str, Any]) -> list[str]:
         ]
     ).lower()
 
+    from_dom = _extract_domain(sender)
+    lookalike_warning = detect_lookalike_domain(from_dom, known_domains=known_domains)
+    if lookalike_warning:
+        warnings.append(lookalike_warning)
+
     if reply_to:
-        from_dom = _extract_domain(sender)
         reply_dom = _extract_domain(reply_to)
         if from_dom and reply_dom and from_dom != reply_dom:
             warnings.append(

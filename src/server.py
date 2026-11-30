@@ -124,6 +124,7 @@ class CustomEmailRequest(BaseModel):
     sender: str = Field(max_length=254)
     subject: str = Field(max_length=200)
     body: str = Field(default="", max_length=4000)
+    is_html: bool = False
     image_name: str | None = Field(default=None, max_length=120)
     image_base64: str | None = Field(default=None, max_length=2_900_000)  # ~2 MB once decoded
 
@@ -430,7 +431,7 @@ def sandbox_custom(req: CustomEmailRequest) -> dict[str, str]:
     _spend(DROP_BUDGET, "dropped emails")
     dropped = monitor.drop_custom_email(
         sender, subject, body or "(See the attached image.)",
-        to=rt.me_address or "agent@inbox-agent.test", image=image,
+        to=rt.me_address or "agent@inbox-agent.test", image=image, is_html=req.is_html,
     )
     return {"dropped": dropped, "image": image[2] if image else ""}
 
