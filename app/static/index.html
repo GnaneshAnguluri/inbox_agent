@@ -132,8 +132,21 @@
   select, .field { background: var(--desk-2); color: var(--paper); border: 1px solid var(--rule); border-radius: 9px; padding: 7px 10px; font: inherit; font-size: 13px; }
   select { flex: 1; min-width: 180px; }
   .field { width: 100%; box-sizing: border-box; }
+  #sandbox-panel {
+    background: linear-gradient(180deg, rgba(242, 181, 68, .12), var(--desk) 65%);
+    border: 1.5px solid var(--lamp);
+    box-shadow: 0 0 0 1px var(--lamp-glow), 0 10px 26px rgba(0, 0, 0, .22);
+  }
+  #sandbox-panel h2 { color: var(--lamp); }
+  .sandbox-badge {
+    background: var(--lamp); color: #14213d; font-size: 11px; font-weight: 800;
+    letter-spacing: .04em; padding: 2px 8px; border-radius: 999px; text-transform: uppercase;
+  }
+  #sandbox-panel .btn.primary { background: var(--lamp); color: #14213d; border-color: var(--lamp); }
+  #sandbox-panel .btn.accent { background: var(--ok); color: #0b1a13; border-color: var(--ok); }
+  #sandbox-panel .btn:hover { filter: brightness(1.08); }
   .custom-compose { margin-top: 10px; border-top: 1px solid var(--rule); padding-top: 10px; }
-  .custom-compose summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .custom-compose summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--paper); }
   .sandbox-form { display: grid; gap: 8px; margin-top: 8px; }
   .sandbox-form textarea { min-height: 76px; resize: vertical; }
 
@@ -181,6 +194,28 @@
     </section>
 
     <aside class="rail">
+      <section aria-labelledby="h-sandbox" id="sandbox-panel">
+        <h2 id="h-sandbox">Try it in the sandbox <span class="sandbox-badge">Interactive</span></h2>
+        <div class="sandbox-row">
+          <label class="sr" for="sample">Sample email</label>
+          <select id="sample"></select>
+          <button class="btn accent" id="drop" type="button">Drop into inbox</button>
+        </div>
+        <details class="custom-compose" id="custom-compose">
+          <summary>Or write a new email</summary>
+          <div class="sandbox-form">
+            <label class="sr" for="custom-from">From email</label>
+            <input class="field" id="custom-from" type="email" placeholder="From (e.g. alice@example.com)" value="alice@example.com">
+            <label class="sr" for="custom-subject">Subject</label>
+            <input class="field" id="custom-subject" type="text" placeholder="Subject (e.g. Quick sync tomorrow at 2pm?)">
+            <label class="sr" for="custom-body">Body</label>
+            <textarea class="field" id="custom-body" placeholder="Write the email body..."></textarea>
+            <div><button class="btn accent" id="drop-custom" type="button">Drop custom email</button></div>
+          </div>
+        </details>
+        <div class="actions"><button class="btn primary" id="cycle" type="button">Run one cycle</button></div>
+        <p class="note">The agent picks dropped emails up on its next poll. No agent running? Run one cycle from here.</p>
+      </section>
       <section aria-labelledby="h-you">
         <h2 id="h-you">Waiting for you<span class="count" id="you-count"></span></h2>
         <ul class="list" id="you"></ul>
@@ -195,28 +230,6 @@
         <h2 id="h-sent">Sent by the agent<span class="count" id="sent-count"></span></h2>
         <ul class="list" id="sent"></ul>
         <p class="empty" id="sent-empty">The agent hasn't sent anything yet.</p>
-      </section>
-      <section aria-labelledby="h-sandbox" id="sandbox-panel">
-        <h2 id="h-sandbox">Try it in the sandbox</h2>
-        <div class="sandbox-row">
-          <label class="sr" for="sample">Sample email</label>
-          <select id="sample"></select>
-          <button class="btn" id="drop" type="button">Drop into inbox</button>
-        </div>
-        <details class="custom-compose" id="custom-compose">
-          <summary>Or write a new email</summary>
-          <div class="sandbox-form">
-            <label class="sr" for="custom-from">From email</label>
-            <input class="field" id="custom-from" type="email" placeholder="From (e.g. alice@example.com)" value="alice@example.com">
-            <label class="sr" for="custom-subject">Subject</label>
-            <input class="field" id="custom-subject" type="text" placeholder="Subject (e.g. Quick sync tomorrow at 2pm?)">
-            <label class="sr" for="custom-body">Body</label>
-            <textarea class="field" id="custom-body" placeholder="Write the email body..."></textarea>
-            <div><button class="btn" id="drop-custom" type="button">Drop custom email</button></div>
-          </div>
-        </details>
-        <div class="actions"><button class="btn primary" id="cycle" type="button">Run one cycle</button></div>
-        <p class="note">The agent picks dropped emails up on its next poll. No agent running? Run one cycle from here.</p>
       </section>
     </aside>
   </div>
