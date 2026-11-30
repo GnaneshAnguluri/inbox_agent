@@ -18,6 +18,7 @@ from app.security.recipients import reply_target, thread_recipients
 from app.utils.tracer import get_tracer
 
 MAX_ATTEMPTS = 3  # transient LLM failures retried on later cycles, then handed to a human
+SANDBOX_FETCH = 1000  # how many sandbox inbox files one cycle looks at
 _attempts: dict[str, int] = {}
 
 
@@ -164,12 +165,17 @@ def _cancel_rest(rt, records: list[dict[str, Any]], because: str) -> None:
 def run_cycle(rt, auto_execute: bool = False, limit: int = 10) -> CycleReport:
     report = CycleReport()
     tracer = get_tracer()
-    emails = rt.mail.get_emails(max_results=limit, service=rt.gmail_svc)
+    # Sandbox mail is local files, so read the whole inbox and take the oldest unhandled ones.
+    # (Asking for only `limit` files starved everything after the first ten emails.)
+    fetch = SANDBOX_FETCH if getattr(rt.mail, "__name__", "") == "app.integrations.sandbox" else limit
+    emails = rt.mail.get_emails(max_results=fetch, service=rt.gmail_svc)
     for email in emails:
         kill_switch.check("watch_cycle")
         email_id = str(email.get("id") or "unknown")
         if rt.db.has_processed_email(email_id):
             continue
+        if report.new >= limit:
+            break  # the rest are handled on the next cycle
         report.new += 1
         tracer.email_id = email_id
         sender = str(email.get("sender") or "")

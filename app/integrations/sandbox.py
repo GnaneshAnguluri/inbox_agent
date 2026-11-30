@@ -54,7 +54,8 @@ def get_profile(**_) -> dict[str, str]:
 def get_emails(max_results: int = 10, **_) -> list[dict[str, Any]]:
     INBOX.mkdir(parents=True, exist_ok=True)
     out = []
-    for f in sorted(INBOX.glob("*.eml"))[:max_results]:
+    files = sorted(INBOX.glob("*.eml"), key=lambda f: (f.stat().st_mtime, f.name))  # oldest first, like a queue
+    for f in files[:max_results]:
         email = parse_eml_bytes(f.read_bytes(), email_id=f.stem)
         email["message_id"] = email["id"] if email["id"] != f.stem else ""
         email["id"] = f.stem

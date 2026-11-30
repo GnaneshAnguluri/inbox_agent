@@ -185,3 +185,21 @@ def test_custom_image_is_checked_by_content_not_by_name(env):
         server.sandbox_custom(big)
     with pytest.raises(server.HTTPException):
         server.sandbox_custom(server.CustomEmailRequest(sender="a@example.com", subject="x", body=""))
+
+
+def test_more_than_ten_emails_are_all_handled(env):
+    """Regression: the sandbox used to hand the runner the first ten files only, forever."""
+    import os
+
+    quiet = EmailAnalysis(category="newsletter", action_category="no_action", priority="low",
+                          summary="FYI", action_required=False, suggested_action="None", confidence=0.9)
+    for i in range(13):
+        path = env / "inbox" / f"z-{i:02d}.eml"
+        path.write_text(f"From: n{i}@example.com\nTo: agent@agentware.test\nSubject: Note {i}\n\nFYI {i}\n")
+        os.utime(path, (1_800_000_000 + i, 1_800_000_000 + i))
+    rt = build_runtime(llm=Scripted([quiet] * 13))
+    first = run_cycle(rt, auto_execute=True)
+    second = run_cycle(rt, auto_execute=True)
+    assert (first.new, second.new) == (10, 3)
+    assert all(rt.db.has_processed_email(f"z-{i:02d}") for i in range(13))
+    assert run_cycle(rt, auto_execute=True).new == 0
