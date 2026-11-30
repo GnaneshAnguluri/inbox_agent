@@ -66,6 +66,12 @@ class DropRequest(BaseModel):
     sample_id: str
 
 
+class CustomEmailRequest(BaseModel):
+    sender: str
+    subject: str
+    body: str
+
+
 # ---------------------------------------------------------------- page + status
 
 @app.get("/", response_class=HTMLResponse)
@@ -243,6 +249,22 @@ def sandbox_drop(req: DropRequest) -> dict[str, str]:
     if sample is None:
         raise HTTPException(status_code=404, detail="Unknown sample")
     return {"dropped": monitor.drop_into_inbox(sample)}
+
+
+@app.post("/api/sandbox/custom")
+def sandbox_custom(req: CustomEmailRequest) -> dict[str, str]:
+    rt = _runtime()
+    _require_sandbox(rt)
+    sender = req.sender.strip()
+    subject = req.subject.strip()
+    body = req.body.strip()
+    if not sender or "@" not in sender:
+        raise HTTPException(status_code=400, detail="Enter a valid sender email address.")
+    if not subject:
+        raise HTTPException(status_code=400, detail="Subject is required.")
+    if not body:
+        raise HTTPException(status_code=400, detail="Email body is required.")
+    return {"dropped": monitor.drop_custom_email(sender, subject, body, to=rt.me_address or "agent@agentware.test")}
 
 
 @app.post("/api/agent/cycle")

@@ -5,12 +5,16 @@ processes. They share three things on disk: traces/run-*.jsonl, the SQLite datab
 sandbox folder. The dashboard only reads those, so it can show a CLI run live.
 """
 from email import policy as email_policy
+from email.message import EmailMessage
 from email.parser import BytesParser
+from email.utils import formatdate, make_msgid
 import json
 import os
 from pathlib import Path
+import re
 import time
 from typing import Any
+import uuid
 
 from app.integrations import sandbox
 
@@ -166,4 +170,26 @@ def drop_into_inbox(sample: dict[str, str]) -> str:
     src = Path(sample["path"])
     dest = sandbox.INBOX / f"{src.stem}-{time.strftime('%H%M%S')}.eml"
     dest.write_bytes(src.read_bytes())
+    return dest.stem
+
+
+def drop_custom_email(
+    sender: str,
+    subject: str,
+    body: str,
+    to: str = "agent@agentware.test",
+) -> str:
+    """Create a fresh RFC-2822 .eml from user-supplied fields in the sandbox inbox."""
+    sandbox.INBOX.mkdir(parents=True, exist_ok=True)
+    msg = EmailMessage()
+    msg["From"] = sender.strip()
+    msg["To"] = to.strip() or "agent@agentware.test"
+    msg["Subject"] = subject.strip()
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain="sandbox.agentware.test")
+    msg.set_content(body.rstrip() + "\n")
+
+    slug = re.sub(r"[^a-z0-9]+", "-", subject.lower()).strip("-")[:32] or "message"
+    dest = sandbox.INBOX / f"custom-{slug}-{time.strftime('%H%M%S')}-{uuid.uuid4().hex[:4]}.eml"
+    dest.write_bytes(msg.as_bytes())
     return dest.stem

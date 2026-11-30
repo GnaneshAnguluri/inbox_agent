@@ -79,6 +79,30 @@ def test_ui_approval_runs_for_real_in_sandbox(client):
     assert len(list((sandbox.OUTBOX).glob("*.eml"))) == 1  # a real file, not a mock call
 
 
+def test_custom_email_drop_and_validation(client):
+    bad = client.post("/api/sandbox/custom", json={"sender": "not-an-email", "subject": "Hi", "body": "Test"})
+    assert bad.status_code == 400
+
+    ok = client.post(
+        "/api/sandbox/custom",
+        json={
+            "sender": "bob@example.com",
+            "subject": "Coffee chat on Thursday?",
+            "body": "Hi, are you free on 2026-12-03 at 11:00 AM IST for 30 minutes?",
+        },
+    )
+    assert ok.status_code == 200
+    dropped = ok.json()["dropped"]
+    assert dropped.startswith("custom-coffee-chat-on-thursday-")
+    assert (sandbox.INBOX / f"{dropped}.eml").exists()
+
+    server._runtime().llm = OneMeeting()
+    assert client.post("/api/agent/cycle").json() == {"started": True}
+    wait_for_cycle()
+    sent = client.get("/api/outbox").json()
+    assert len(sent) == 1 and sent[0]["has_invite"]
+
+
 def test_kill_switch_blocks_cycles(client):
     assert client.post("/api/kill-switch/engage", json={"reason": "test"}).json()["active"] is True
     assert client.get("/api/status").json()["agent"]["state"] == "stopped"

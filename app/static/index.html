@@ -129,7 +129,13 @@
   details.mail summary::-webkit-details-marker { display: none; }
   details.mail pre { white-space: pre-wrap; font: 13px/1.5 var(--font); color: var(--muted); margin: 8px 0 0; }
   .sandbox-row { display: flex; gap: 8px; flex-wrap: wrap; }
-  select { background: var(--desk-2); color: var(--paper); border: 1px solid var(--rule); border-radius: 9px; padding: 7px 10px; flex: 1; min-width: 180px; }
+  select, .field { background: var(--desk-2); color: var(--paper); border: 1px solid var(--rule); border-radius: 9px; padding: 7px 10px; font: inherit; font-size: 13px; }
+  select { flex: 1; min-width: 180px; }
+  .field { width: 100%; box-sizing: border-box; }
+  .custom-compose { margin-top: 10px; border-top: 1px solid var(--rule); padding-top: 10px; }
+  .custom-compose summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .sandbox-form { display: grid; gap: 8px; margin-top: 8px; }
+  .sandbox-form textarea { min-height: 76px; resize: vertical; }
 
   /* Raw trace */
   details.raw { margin-top: 34px; border-top: 1px solid var(--rule); padding-top: 14px; }
@@ -197,6 +203,18 @@
           <select id="sample"></select>
           <button class="btn" id="drop" type="button">Drop into inbox</button>
         </div>
+        <details class="custom-compose" id="custom-compose">
+          <summary>Or write a new email</summary>
+          <div class="sandbox-form">
+            <label class="sr" for="custom-from">From email</label>
+            <input class="field" id="custom-from" type="email" placeholder="From (e.g. alice@example.com)" value="alice@example.com">
+            <label class="sr" for="custom-subject">Subject</label>
+            <input class="field" id="custom-subject" type="text" placeholder="Subject (e.g. Quick sync tomorrow at 2pm?)">
+            <label class="sr" for="custom-body">Body</label>
+            <textarea class="field" id="custom-body" placeholder="Write the email body..."></textarea>
+            <div><button class="btn" id="drop-custom" type="button">Drop custom email</button></div>
+          </div>
+        </details>
         <div class="actions"><button class="btn primary" id="cycle" type="button">Run one cycle</button></div>
         <p class="note">The agent picks dropped emails up on its next poll. No agent running? Run one cycle from here.</p>
       </section>
@@ -514,6 +532,21 @@ $("drop").addEventListener("click", async () => {
   try { const r = await api("/api/sandbox/drop", { method: "POST", body: JSON.stringify({ sample_id: $("sample").value }) });
         toast(`Dropped ${r.dropped} into the inbox`); }
   catch (err) { toast(err.message); }
+});
+$("drop-custom").addEventListener("click", async () => {
+  try {
+    const r = await api("/api/sandbox/custom", {
+      method: "POST",
+      body: JSON.stringify({
+        sender: $("custom-from").value,
+        subject: $("custom-subject").value,
+        body: $("custom-body").value,
+      }),
+    });
+    $("custom-subject").value = "";
+    $("custom-body").value = "";
+    toast(`Dropped ${r.dropped} into the inbox`);
+  } catch (err) { toast(err.message); }
 });
 $("cycle").addEventListener("click", async () => {
   try { await api("/api/agent/cycle", { method: "POST" }); toast("Cycle started"); }
