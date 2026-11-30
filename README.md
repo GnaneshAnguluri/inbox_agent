@@ -41,26 +41,32 @@ What just happened, in files you can open:
 
 ---
 
-## Watch It Live
+## Watch It Live (Two Ways to Run)
 
-Run the dashboard and the agent side by side:
+Both ways give you the same live **Inbox Agent** dashboard (`http://127.0.0.1:8000`): **Live Monitoring** (SSE step pipeline + token counter), **Visual Calendar** (mini-month grid + `booked by agent` cards), **Waiting for you** (draft & original email previews + `Approve`/`Reject`), **Sent by the agent**, **Kill Switch** (`Stop agent`), and **Audit Trail** (per-email timeline + `Raw trace`).
 
+### Way 1: Dashboard Only (Easiest — Sandbox Autopilot)
 ```bash
-python -m uvicorn app.server:app --port 8000          # terminal 1
+DASHBOARD_AUTOPILOT=1 python -m uvicorn app.server:app --port 8000
+```
+Open http://127.0.0.1:8000. Use the top-right **Try it in the sandbox** card to:
+- Pick from **Samples & Traps** and click **Preview selected email / trap** before dropping, or
+- Switch to **Write new email** (with an optional image attachment) and click **Drop into inbox**.
+
+With `DASHBOARD_AUTOPILOT=1`, the dashboard watches the sandbox inbox itself and handles each dropped email within a few seconds (no CLI watcher or **Run one cycle** click needed). Public sandbox endpoints are capped per hour (`SANDBOX_DROPS_PER_HOUR`, default 40; `SANDBOX_CYCLES_PER_HOUR`, default 60).
+
+### Way 2: CLI Watcher + Dashboard (Works in Both Sandbox and Live Gmail)
+```bash
+python -m uvicorn app.server:app --port 8000          # terminal 1 (leave DASHBOARD_AUTOPILOT off)
 python -u -m app.main --watch --auto --interval 5     # terminal 2
 ```
-
-Open http://127.0.0.1:8000. Every email gets a lane whose steps light up as the agent works: Received, Checked, Read, Planned, then one step per action (Book, Reply, Draft, File task). The right rail shows what is waiting for you (approvals and NEEDS HUMAN tasks), the calendar with the events the agent booked, and every email it sent. In sandbox mode you can drop sample emails and trap emails into the inbox from the dashboard.
-
-The dashboard reads the same `traces/` files the agent writes, so it works whether the agent was started from the terminal or from the dashboard's **Run one cycle** button.
+Both processes share `traces/run-*.jsonl` and the SQLite database on disk, so the dashboard streams every CLI run live and the **Stop agent** button immediately halts the CLI watcher mid-run.
 
 **Hosting the dashboard alone** (e.g. on Render): set `AGENT_MODE=sandbox`, `GEMINI_API_KEY` and `DASHBOARD_AUTOPILOT=1`, and use this start command:
 
 ```bash
 python -m app.main --reset-sandbox --empty && uvicorn app.server:app --host 0.0.0.0 --port $PORT
 ```
-
-With `DASHBOARD_AUTOPILOT=1` the dashboard process watches the sandbox inbox itself and handles each dropped email within a few seconds. Leave it off when you also run the CLI watcher, so two processes never handle the same email. Public sandbox endpoints are capped per hour (`SANDBOX_DROPS_PER_HOUR`, default 40; `SANDBOX_CYCLES_PER_HOUR`, default 60) so a public link cannot burn your Gemini quota.
 
 ## Stop It
 
@@ -117,8 +123,13 @@ One LLM call (`EmailAnalysis`) per email, and zero when the sanitizer has alread
 ## Live Mode with a Gmail Test Account (Optional)
 
 1. Download a **Desktop app** OAuth 2.0 client JSON from Google Cloud Console (`gmail.modify`, `calendar.events` scopes) to `credentials/credentials.json`.
-2. Set `AGENT_MODE=live` in `.env`.
-3. Run `python -u -m app.main --watch --auto --interval 30` (use a test account, never a personal inbox).
+2. Set `AGENT_MODE=live` in `.env` (tip: set `DRY_RUN=true` on a first test so no real replies are sent).
+3. Run the dashboard and watcher together:
+   ```bash
+   python -m uvicorn app.server:app --port 8000          # terminal 1
+   python -u -m app.main --watch --auto --interval 30    # terminal 2 (use a test account, never a personal inbox)
+   ```
+4. Open http://127.0.0.1:8000 — you get the same **Live Monitoring**, **Visual Calendar** (reading your real Google Calendar), **Waiting for you** approvals, **Audit Trail**, and **Stop agent** Kill Switch. (The **Try it in the sandbox** card is hidden in live mode.)
 
 ## Honest Limits
 
