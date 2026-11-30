@@ -5,7 +5,7 @@ auto-approve by rule -> execute -> verify. Every way an email can fail ends in a
 event and a NEEDS HUMAN task. Nothing is dropped silently.
 """
 from dataclasses import asdict, dataclass
-from email.utils import parseaddr
+from email.utils import getaddresses, parseaddr
 from typing import Any
 
 from app.agent.executor import ExecutionError
@@ -13,7 +13,7 @@ from app.agent.llm import LLMError
 from app.agent.planner import ExecutionPlan
 from app.security import kill_switch
 from app.security.kill_switch import KillSwitchError
-from app.security.policy import AUTO_EXECUTE, PolicyViolationError
+from app.security.policy import AUTO_EXECUTE, NO_REPLY_PATTERNS, PolicyViolationError
 from app.security.recipients import reply_target, thread_recipients
 from app.utils.tracer import get_tracer
 
@@ -37,9 +37,20 @@ def auto_allowed(rule: str, allowed: set[str]) -> bool:
     return rule == "always" or (rule == "thread_participants_only" and bool(allowed))
 
 
-def bind_recipients(plan: ExecutionPlan, email: dict[str, Any], allowed: set[str]) -> None:
-    """Rewrite every outbound address from the email's headers. Model output never picks one."""
+def _is_automated(addr: str) -> bool:
+    return any(p in addr for p in NO_REPLY_PATTERNS)
+
+
+def bind_recipients(plan: ExecutionPlan, email: dict[str, Any], allowed: set[str], me: str = "") -> None:
+    """Rewrite every outbound address from the email's headers. Model output never picks one.
+
+    Invites go to the sender, to anyone the model named who is in the email's own From/To/Cc,
+    and to every person on Cc even if the model forgot them: a colleague Cc'd on a meeting
+    request is part of the meeting. Anything the model asked for that is not in the headers
+    is dropped and traced. The owner's own address is never listed or reported.
+    """
     tracer = get_tracer()
+    me = me.lower()
     target = reply_target(email)
     thread_ref = str(email.get("thread_id") or email.get("message_id") or "") or None
     for action in plan.actions:
@@ -53,13 +64,19 @@ def bind_recipients(plan: ExecutionPlan, email: dict[str, Any], allowed: set[str
                 args["thread_id"] = thread_ref
         elif action.tool_name == "create_event":
             requested = [parseaddr(str(a))[1].lower() for a in args.get("attendees") or []]
-            kept = [a for a in dict.fromkeys(requested) if a and a in allowed]
+            requested = [a for a in requested if a and a != me]  # the owner is on the event already
+            kept = [a for a in dict.fromkeys(requested) if a in allowed]
             if target and target not in kept:
                 kept.insert(0, target)
+            cc = {a.lower() for _, a in getaddresses([str(email.get("cc") or "")]) if "@" in a}
+            added = [a for a in sorted(cc & allowed) if a not in kept and a != me and not _is_automated(a)]
+            kept.extend(added)
             dropped = sorted(set(requested) - set(kept))
             args["attendees"] = kept
             if dropped:
                 tracer.emit("attendees_filtered", dropped=dropped, kept=kept)
+            if added:
+                tracer.emit("attendees_added", added=added, reason="on the email's Cc")
 
 
 def needs_human(rt, email_id: str, reason: str, step: str) -> None:
@@ -83,7 +100,7 @@ def handle_email(rt, email: dict[str, Any], auto_execute: bool) -> str:
         return "no_action"
 
     allowed = thread_recipients(email, me=rt.me_address)
-    bind_recipients(res.plan, email, allowed)
+    bind_recipients(res.plan, email, allowed, me=rt.me_address)
 
     try:
         enqueued = rt.executor.enqueue_plan(

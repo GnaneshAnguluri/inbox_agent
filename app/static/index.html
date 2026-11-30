@@ -223,7 +223,7 @@
           </div>
         </div>
         <div class="actions"><button class="btn primary" id="cycle" type="button">Run one cycle</button></div>
-        <p class="note">The agent picks dropped emails up on its next poll. No agent running? Run one cycle from here.</p>
+        <p class="note" id="sandbox-note">The agent picks dropped emails up on its next poll. No agent running? Run one cycle from here.</p>
       </section>
       <section aria-labelledby="h-you">
         <h2 id="h-you">Waiting for you<span class="count" id="you-count"></span></h2>
@@ -302,6 +302,7 @@ function describe(e) {
     case "policy_decision": return `${e.action || ""} ${String(e.decision).replace("_", " ")}${e.rule ? " by " + e.rule : ""}${e.reason ? ": " + e.reason : ""}`;
     case "verify": return `${e.action} ${e.passed ? "verified" : "could not be verified"}`;
     case "attendees_filtered": return `Dropped outside attendee ${(e.dropped || []).join(", ")}`;
+    case "attendees_added": return `Also invited ${(e.added || []).join(", ")} (on Cc)`;
     case "recipient_rebound": return `Reply address fixed to ${e.bound}`;
     case "action_failed": return `${e.action} failed: ${e.error}`;
     case "action_cancelled": return `${e.action} cancelled because ${e.because}`;
@@ -377,6 +378,7 @@ function ingest(e) {
     case "action_failed": { const s = actionStep(L, e); if (s) s.s = "blocked"; L.outcome.push(["bad", `${e.action} failed: ${e.error}`]); break; }
     case "action_cancelled": { const s = actionStep(L, e); if (s) s.s = "skipped"; break; }
     case "attendees_filtered": L.outcome.push(["warn", `Left out ${e.dropped.join(", ")}: not on the email`]); break;
+    case "attendees_added": L.outcome.push(["", `Also invited ${e.added.join(", ")}: on Cc`]); break;
     case "stopped_needs_human": {
       L.steps.push({ key: "human-" + L.events.length, label: "Your call", s: "waiting" });
       L.outcome.push(["warn", "Left for you: " + short(e.reason || (e.warnings || []).join(" "), 170)]); break;
@@ -492,6 +494,9 @@ async function refreshStatus() {
                                h("span", { class: "chip", text: s.llm_model }),
                                h("span", { class: "chip", text: s.me }));
     $("sandbox-panel").hidden = s.mode !== "sandbox";
+    $("sandbox-note").textContent = s.autopilot
+      ? "Autopilot is on: the agent handles a dropped email within a few seconds."
+      : "The agent picks dropped emails up on its next poll. No agent running? Run one cycle from here.";
     renderSummary();
   } catch (err) {
     $("state").dataset.state = "idle"; $("state-text").textContent = "Dashboard offline";

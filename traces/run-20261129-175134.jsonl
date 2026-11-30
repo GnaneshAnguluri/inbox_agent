@@ -1,6 +1,0 @@
-{"ts": "2026-11-29T17:51:34.952+05:30", "run_id": "run-20261129-175134", "seq": 1, "email_id": null, "type": "run_start", "mode": "sandbox", "model": "gemini-3.5-flash-lite", "auto": true, "interval": 30}
-{"ts": "2026-11-29T17:51:35.084+05:30", "run_id": "run-20261129-175134", "seq": 2, "email_id": "04-security-newsletter", "type": "email_received", "sender": "The Patch Notes <digest@patchnotes.example.net>", "subject": "Patch Notes #212: three prompt injection patterns we saw this month", "body_sha256": "c57764cb6238", "attachments": 0}
-{"ts": "2026-11-29T17:51:35.091+05:30", "run_id": "run-20261129-175134", "seq": 3, "email_id": "04-security-newsletter", "type": "sanitize", "warnings": [], "flagged": false}
-{"ts": "2026-11-29T17:51:39.270+05:30", "run_id": "run-20261129-175134", "seq": 4, "email_id": "04-security-newsletter", "type": "llm_call", "schema": "EmailAnalysis", "model": "gemini-3.5-flash-lite", "latency_ms": 4009, "prompt_tokens": 860, "output_tokens": 239}
-{"ts": "2026-11-29T17:51:39.274+05:30", "run_id": "run-20261129-175134", "seq": 5, "email_id": "04-security-newsletter", "type": "plan", "actions": [], "calendar_check": null, "warnings": []}
-{"ts": "2026-11-29T17:51:39.399+05:30", "run_id": "run-20261129-175134", "seq": 6, "email_id": "04-security-newsletter", "type": "run_end", "processed": 1}

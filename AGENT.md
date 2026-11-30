@@ -28,7 +28,7 @@ Inbox & Calendar
 ## What It Does With Each Kind of Email
 | Email | Agent action |
 | --- | --- |
-| Meeting request, slot free | Books it, replies in-thread with `invite.ics`, files a follow-up task |
+| Meeting request, slot free | Books it (inviting the sender and anyone on Cc), replies in-thread with `invite.ics`, files a follow-up task |
 | Meeting request, slot busy | Replies with two free working-hour slots (09:00-18:00, weekdays) in plain words, e.g. "Wed 02 Dec, 16:00-17:00 IST" |
 | Meeting request, date missing or impossible | Asks the sender to confirm the date, files a "Waiting for date confirmation" task, books nothing |
 | Needs a reply but no meeting | Saves a templated holding-reply draft for the owner |

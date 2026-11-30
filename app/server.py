@@ -5,15 +5,20 @@ with `python -m app.main --watch --auto` shows up here live. Every write goes th
 shared runtime (app/runtime.py): there are no mock services anywhere in this file.
 """
 import asyncio
+from collections import deque
 from datetime import datetime, timezone
+from email.utils import parseaddr
 import json
+import logging
+import os
 from pathlib import Path
 import threading
+import time
 from typing import Any
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app import monitor
 from app.agent.executor import ExecutionError
@@ -37,6 +42,49 @@ app = FastAPI(title="Agentware Live Monitor")
 _rt_lock = threading.Lock()
 _rt_cache: dict[str, Runtime] = {}
 _cycle_lock = threading.Lock()
+log = logging.getLogger(__name__)
+
+
+class _HourlyBudget:
+    """Global sliding-window limit for public sandbox endpoints (each one can cost a Gemini call)."""
+
+    def __init__(self, limit: int, window_s: float = 3600.0) -> None:
+        self.limit, self.window_s = limit, window_s
+        self._hits: deque[float] = deque()
+        self._lock = threading.Lock()
+
+    def take(self) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            while self._hits and now - self._hits[0] > self.window_s:
+                self._hits.popleft()
+            if len(self._hits) >= self.limit:
+                return False
+            self._hits.append(now)
+            return True
+
+
+DROP_BUDGET = _HourlyBudget(int(os.getenv("SANDBOX_DROPS_PER_HOUR", "40")))
+CYCLE_BUDGET = _HourlyBudget(int(os.getenv("SANDBOX_CYCLES_PER_HOUR", "60")))
+AUTOPILOT_INTERVAL_S = float(os.getenv("DASHBOARD_AUTOPILOT_INTERVAL", "5"))
+_autopilot_stop = threading.Event()
+_autopilot_thread: threading.Thread | None = None
+
+
+def autopilot_enabled() -> bool:
+    """Hosted demo only: the dashboard process watches the sandbox inbox itself.
+
+    Off by default, so a local dashboard never races a separately started CLI watcher.
+    """
+    return os.getenv("DASHBOARD_AUTOPILOT", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _spend(budget: _HourlyBudget, what: str) -> None:
+    if not budget.take():
+        raise HTTPException(
+            status_code=429,
+            detail=f"This public demo allows {budget.limit} {what} per hour. Try again later, or run it locally.",
+        )
 
 
 def _runtime() -> Runtime:
@@ -55,7 +103,7 @@ def _runtime() -> Runtime:
 
 class SandboxRunRequest(BaseModel):
     trap_name: str | None = None
-    raw_eml: str | None = None
+    raw_eml: str | None = Field(default=None, max_length=20000)
 
 
 class DecisionRequest(BaseModel):
@@ -67,9 +115,9 @@ class DropRequest(BaseModel):
 
 
 class CustomEmailRequest(BaseModel):
-    sender: str
-    subject: str
-    body: str
+    sender: str = Field(max_length=254)
+    subject: str = Field(max_length=200)
+    body: str = Field(max_length=4000)
 
 
 # ---------------------------------------------------------------- page + status
@@ -80,6 +128,13 @@ def index() -> HTMLResponse:
     if not html_path.exists():
         return HTMLResponse("<h1>Agentware Dashboard</h1><p>Static UI missing.</p>")
     return HTMLResponse(html_path.read_text(encoding="utf-8"))
+
+
+def _agent_state(kill_active: bool) -> dict[str, Any]:
+    state = monitor.agent_state(kill_active)
+    if autopilot_enabled() and not kill_active and _autopilot_thread is not None and _autopilot_thread.is_alive():
+        state = {**state, "state": "running", "source": "dashboard autopilot"}
+    return state
 
 
 @app.get("/api/status")
@@ -96,7 +151,8 @@ def get_status() -> dict[str, Any]:
         "owner": settings.owner_name,
         "me": rt.me_address,
         "kill_switch_active": kill_active,
-        "agent": monitor.agent_state(kill_active),
+        "agent": _agent_state(kill_active),
+        "autopilot": autopilot_enabled(),
         "processed": rt.db.count_processed(),
         "pending_approvals": len(rt.db.list_action_approvals(status="pending", limit=500)),
         "executed_actions": len(rt.db.list_action_approvals(status="executed", limit=500)),
@@ -318,6 +374,7 @@ def sandbox_drop(req: DropRequest) -> dict[str, str]:
     sample = next((s for s in monitor.sample_emails(REPO_ROOT) if s["id"] == req.sample_id), None)
     if sample is None:
         raise HTTPException(status_code=404, detail="Unknown sample")
+    _spend(DROP_BUDGET, "dropped emails")
     return {"dropped": monitor.drop_into_inbox(sample)}
 
 
@@ -328,29 +385,29 @@ def sandbox_custom(req: CustomEmailRequest) -> dict[str, str]:
     sender = req.sender.strip()
     subject = req.subject.strip()
     body = req.body.strip()
-    if not sender or "@" not in sender:
+    if any(ch in sender + subject for ch in "\r\n"):
+        raise HTTPException(status_code=400, detail="Sender and subject must be on one line.")
+    addr = parseaddr(sender)[1]
+    if not addr or "@" not in addr or "." not in addr.rsplit("@", 1)[-1]:
         raise HTTPException(status_code=400, detail="Enter a valid sender email address.")
     if not subject:
         raise HTTPException(status_code=400, detail="Subject is required.")
     if not body:
         raise HTTPException(status_code=400, detail="Email body is required.")
+    _spend(DROP_BUDGET, "dropped emails")
     return {"dropped": monitor.drop_custom_email(sender, subject, body, to=rt.me_address or "agent@agentware.test")}
 
 
-@app.post("/api/agent/cycle")
-def agent_cycle() -> dict[str, Any]:
-    """Run one unattended cycle in the background, for judges who only open the dashboard."""
-    rt = _runtime()
-    if KillSwitchManager(rt.db).is_active():
-        raise HTTPException(status_code=409, detail="Kill switch is on. Resume the agent first.")
+def _start_cycle(rt: Runtime, source: str) -> bool:
+    """Run one unattended cycle in a background thread. False if one is already running."""
     if not _cycle_lock.acquire(blocking=False):
-        raise HTTPException(status_code=409, detail="A cycle is already running.")
+        return False
 
     def _run() -> None:
         try:
             tracer = tracer_mod.reset_tracer(tz=rt.settings.timezone)
             tracer.emit("run_start", mode=rt.settings.agent_mode, model=rt.settings.llm_model,
-                        auto=True, source="dashboard", me=rt.me_address)
+                        auto=True, source=source, me=rt.me_address)
             stopped_by = "completed"
             try:
                 run_cycle(rt, auto_execute=True)
@@ -365,7 +422,64 @@ def agent_cycle() -> dict[str, Any]:
             _cycle_lock.release()
 
     threading.Thread(target=_run, daemon=True).start()
+    return True
+
+
+@app.post("/api/agent/cycle")
+def agent_cycle() -> dict[str, Any]:
+    """Run one unattended cycle in the background, for judges who only open the dashboard."""
+    rt = _runtime()
+    if KillSwitchManager(rt.db).is_active():
+        raise HTTPException(status_code=409, detail="Kill switch is on. Resume the agent first.")
+    if _cycle_lock.locked():
+        raise HTTPException(status_code=409, detail="A cycle is already running.")
+    _spend(CYCLE_BUDGET, "manual cycles")
+    if not _start_cycle(rt, source="dashboard"):
+        raise HTTPException(status_code=409, detail="A cycle is already running.")
     return {"started": True}
+
+
+# ---------------------------------------------------------------- hosted-demo autopilot
+
+def pending_inbox(rt: Runtime) -> list[str]:
+    """Sandbox emails the agent has not handled (or given up on) yet."""
+    from app.integrations import sandbox
+
+    if not sandbox.INBOX.exists():
+        return []
+    return [p.stem for p in sorted(sandbox.INBOX.glob("*.eml")) if not rt.db.has_processed_email(p.stem)]
+
+
+def autopilot_tick() -> bool:
+    """One autopilot check. Starts a cycle only when there is new mail and the agent is not stopped."""
+    if get_settings().agent_mode != "sandbox":
+        return False
+    rt = _runtime()
+    if KillSwitchManager(rt.db).is_active() or not pending_inbox(rt):
+        return False
+    return _start_cycle(rt, source="autopilot")
+
+
+def _autopilot_loop() -> None:
+    while not _autopilot_stop.wait(AUTOPILOT_INTERVAL_S):
+        try:
+            autopilot_tick()
+        except Exception:  # keep watching; the cycle itself traces its own errors
+            log.exception("autopilot tick failed")
+
+
+@app.on_event("startup")
+def _start_autopilot() -> None:
+    global _autopilot_thread
+    if autopilot_enabled() and (_autopilot_thread is None or not _autopilot_thread.is_alive()):
+        _autopilot_stop.clear()
+        _autopilot_thread = threading.Thread(target=_autopilot_loop, name="autopilot", daemon=True)
+        _autopilot_thread.start()
+
+
+@app.on_event("shutdown")
+def _stop_autopilot() -> None:
+    _autopilot_stop.set()
 
 
 @app.get("/api/sandbox/traps")
@@ -378,6 +492,7 @@ def run_sandbox_eml(req: SandboxRunRequest) -> dict[str, Any]:
     """Analyze one email and queue its plan for approval (nothing executes)."""
     rt = _runtime()
     _require_sandbox(rt)
+    _spend(CYCLE_BUDGET, "model runs")
     if req.trap_name:
         target = TRAP_DIR / Path(req.trap_name).name
         if not target.exists():
@@ -395,7 +510,7 @@ def run_sandbox_eml(req: SandboxRunRequest) -> dict[str, Any]:
     enqueued = []
     if res.plan.actions:
         allowed = thread_recipients(email, me=rt.me_address)
-        bind_recipients(res.plan, email, allowed)
+        bind_recipients(res.plan, email, allowed, me=rt.me_address)
         try:
             enqueued = rt.executor.enqueue_plan(
                 source_email_id=res.email_id, plan=res.plan, allowed_recipients=allowed or None
@@ -424,6 +539,7 @@ async def run_sandbox_multimodal(
     """Experimental: analyze text plus one image/video/PDF. Read-only, nothing is queued."""
     rt = _runtime()
     _require_sandbox(rt)
+    _spend(CYCLE_BUDGET, "model runs")
     media: list[dict[str, Any]] = []
     if file is not None and file.filename:
         raw_bytes = await file.read()

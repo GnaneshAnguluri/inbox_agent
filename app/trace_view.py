@@ -42,6 +42,8 @@ def describe(e: dict[str, Any]) -> str:
         return f"{e.get('action', '')} {str(e.get('decision', '')).upper()} [{e.get('rule', '')}] {e.get('reason', '')}".strip()
     if t == "verify":
         return f"{e.get('action')} {'PASSED' if e.get('passed') else 'FAILED'}"
+    if t == "attendees_added":
+        return f"invited from Cc: {e.get('added')}"
     if t == "attendees_filtered":
         return f"dropped {e.get('dropped')} kept {e.get('kept')}"
     if t == "recipient_rebound":

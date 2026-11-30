@@ -29,3 +29,6 @@ sandbox/drafts/
 sandbox/archive/
 sandbox/calendar.json
 STOP
+
+# Run traces are written here at runtime; committed evidence lives in tests/trap-pack/traces/
+traces/*.jsonl
