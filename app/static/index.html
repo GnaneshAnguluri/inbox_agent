@@ -120,10 +120,23 @@
   .btn:disabled { opacity: .5; cursor: not-allowed; }
   .day { color: var(--muted); font-size: 13px; font-weight: 600; margin: 12px 0 6px; }
   .day:first-child { margin-top: 0; }
-  .event { display: grid; grid-template-columns: 96px 1fr; gap: 10px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--rule); }
-  .event:last-child { border-bottom: 0; }
-  .event .when { color: var(--muted); font-size: 13px; }
-  .event.by-agent .what::after { content: "booked by agent"; margin-left: 8px; font-size: 12px; color: var(--ok); }
+  .cal-grid-wrap { background: var(--desk); border: 1px solid var(--rule); border-radius: var(--radius-sm); padding: 10px 12px; margin-bottom: 12px; }
+  .cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-weight: 700; font-size: 13px; }
+  .cal-nav { display: flex; gap: 4px; }
+  .cal-nav button { background: var(--desk-2); color: var(--paper); border: 1px solid var(--rule); border-radius: 6px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+  .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; text-align: center; font-size: 12px; }
+  .cal-dow { color: var(--faint); font-weight: 600; padding: 2px 0 4px; font-size: 11px; }
+  .cal-cell { position: relative; padding: 5px 0; border-radius: 7px; color: var(--muted); border: 1px solid transparent; background: transparent; cursor: default; font: inherit; }
+  .cal-cell.has-ev { color: var(--paper); font-weight: 700; background: var(--desk-2); cursor: pointer; }
+  .cal-cell.has-agent { border-color: rgba(76, 195, 138, .55); background: rgba(76, 195, 138, .12); color: var(--paper); }
+  .cal-cell.is-sel { outline: 2px solid var(--lamp); outline-offset: -1px; }
+  .cal-cell .dot { display: block; width: 4px; height: 4px; border-radius: 50%; margin: 2px auto 0; background: var(--lamp); }
+  .cal-cell.has-agent .dot { background: var(--ok); }
+  .event { display: grid; grid-template-columns: 92px 1fr; gap: 10px; align-items: center; padding: 8px 10px; margin-bottom: 6px;
+           background: var(--desk); border: 1px solid var(--rule); border-left: 3px solid var(--faint); border-radius: var(--radius-sm); }
+  .event.by-agent { border-left-color: var(--ok); background: linear-gradient(90deg, rgba(76, 195, 138, .08), var(--desk) 45%); }
+  .event .when { color: var(--muted); font-size: 12.5px; font-weight: 600; }
+  .event.by-agent .what::after { content: "booked by agent"; margin-left: 8px; font-size: 11.5px; font-weight: 600; color: var(--ok); }
   .badge { font-size: 12px; color: var(--ok); margin-left: 6px; }
   details.mail summary { cursor: pointer; list-style: none; }
   details.mail summary::-webkit-details-marker { display: none; }
@@ -564,10 +577,60 @@ async function refreshPanels() {
   $("you-count").textContent = you.children.length ? String(you.children.length) : "";
 
   const calBox = $("cal"); calBox.replaceChildren();
+  const ymdFmt = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: state.tz });
+  const dayEvents = new Map();
+  for (const ev of cal) {
+    const start = ev.start && (ev.start.dateTime || ev.start);
+    if (!start) continue;
+    const key = ymdFmt.format(new Date(start));
+    if (!dayEvents.has(key)) dayEvents.set(key, { total: 0, agent: 0 });
+    const d = dayEvents.get(key);
+    d.total += 1;
+    if (state.booked.has(ev.id)) d.agent += 1;
+  }
+  if (cal.length) {
+    if (!state.calMonth) {
+      const firstStart = cal[0].start && (cal[0].start.dateTime || cal[0].start);
+      const firstKey = ymdFmt.format(new Date(firstStart));
+      state.calMonth = firstKey.slice(0, 7);
+    }
+    const [yr, mo] = state.calMonth.split("-").map(Number);
+    const monthLabel = new Intl.DateTimeFormat("en-GB", { month: "long", year: "numeric", timeZone: "UTC" })
+      .format(new Date(Date.UTC(yr, mo - 1, 1)));
+    const firstDow = (new Date(Date.UTC(yr, mo - 1, 1)).getUTCDay() + 6) % 7;
+    const daysInMonth = new Date(Date.UTC(yr, mo, 0)).getUTCDate();
+    const shiftMonth = (delta) => {
+      const d = new Date(Date.UTC(yr, mo - 1 + delta, 1));
+      state.calMonth = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+      refreshPanels();
+    };
+    const grid = h("div", { class: "cal-grid" },
+      ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map(w => h("div", { class: "cal-dow", text: w })));
+    for (let i = 0; i < firstDow; i++) grid.append(h("div", { class: "cal-cell" }));
+    for (let dayNum = 1; dayNum <= daysInMonth; dayNum++) {
+      const key = `${yr}-${String(mo).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
+      const info = dayEvents.get(key);
+      const cls = ["cal-cell", info ? "has-ev" : "", info && info.agent ? "has-agent" : "", state.calDay === key ? "is-sel" : ""].filter(Boolean).join(" ");
+      const cell = h("button", {
+        class: cls, type: "button",
+        onclick: info ? () => { state.calDay = state.calDay === key ? null : key; refreshPanels(); } : null,
+      }, String(dayNum), info ? h("span", { class: "dot" }) : null);
+      grid.append(cell);
+    }
+    calBox.append(h("div", { class: "cal-grid-wrap" },
+      h("div", { class: "cal-head" },
+        h("span", { text: monthLabel }),
+        h("div", { class: "cal-nav" },
+          h("button", { type: "button", "aria-label": "Previous month", onclick: () => shiftMonth(-1) }, "‹"),
+          h("button", { type: "button", "aria-label": "Next month", onclick: () => shiftMonth(1) }, "›"))),
+      grid));
+  }
   let lastDay = "";
   for (const ev of cal) {
     const start = ev.start && (ev.start.dateTime || ev.start);
     const end = ev.end && (ev.end.dateTime || ev.end);
+    const key = ymdFmt.format(new Date(start));
+    if (state.calDay && key !== state.calDay) continue;
     const day = new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: state.tz }).format(new Date(start));
     if (day !== lastDay) { calBox.append(h("div", { class: "day", text: day })); lastDay = day; }
     const hm = (iso) => new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: state.tz }).format(new Date(iso));
